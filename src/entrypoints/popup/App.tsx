@@ -299,7 +299,7 @@ export function App() {
             type="text"
             class="w-full rounded border border-gray-200 px-2 py-1 text-sm"
             value={settings.driveClientId ?? ''}
-            onChange={(e) => void updateDriveClientId(e.currentTarget.value)}
+            onInput={(e) => void updateDriveClientId(e.currentTarget.value)}
           />
           {driveError && <p class="mt-1 text-xs text-red-600">{driveError}</p>}
           <p class="mt-1 text-xs text-gray-400">
@@ -322,7 +322,7 @@ export function App() {
             class="w-full rounded border border-gray-200 px-2 py-1 text-sm"
             placeholder="https://your-deployment.convex.cloud"
             value={settings.convexUrl ?? ''}
-            onChange={(e) => void updateConvexUrl(e.currentTarget.value)}
+            onInput={(e) => void updateConvexUrl(e.currentTarget.value)}
           />
           <p class="mt-1 text-xs text-gray-400">
             Optional: enables remote selector/RPC profiles and cloud-mirrored state (https URL,

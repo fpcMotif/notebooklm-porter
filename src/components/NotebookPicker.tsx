@@ -109,7 +109,7 @@ export function NotebookPicker({
             class="flex-1 rounded border border-gray-200 px-2 py-1 text-sm"
             placeholder="New notebook title…"
             value={newNotebookTitle}
-            onChange={(e) => onNewNotebookTitleChange(e.currentTarget.value)}
+            onInput={(e) => onNewNotebookTitleChange(e.currentTarget.value)}
           />
           <button
             type="button"
