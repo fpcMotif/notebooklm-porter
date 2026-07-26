@@ -43,22 +43,25 @@ export function DebugPanel() {
 
   async function fetchDebugEntries(): Promise<DebugEntry[] | undefined> {
     setDebugLoading(true)
-    const result = await popupRuntime.runPromise(
-      Effect.result(
-        Effect.gen(function* () {
-          const client = yield* PorterClient
-          const { debugLog } = yield* client.request({ type: 'porter/debug-log' })
-          return debugLog
-        }),
-      ),
-    )
-    setDebugLoading(false)
-    if (Result.isFailure(result)) {
-      flashDebugStatus(result.failure.reason)
-      return undefined
+    try {
+      const result = await popupRuntime.runPromise(
+        Effect.result(
+          Effect.gen(function* () {
+            const client = yield* PorterClient
+            const { debugLog } = yield* client.request({ type: 'porter/debug-log' })
+            return debugLog
+          }),
+        ),
+      )
+      if (Result.isFailure(result)) {
+        flashDebugStatus(result.failure.reason)
+        return undefined
+      }
+      setDebugEntries(result.success)
+      return result.success
+    } finally {
+      setDebugLoading(false)
     }
-    setDebugEntries(result.success)
-    return result.success
   }
 
   async function copyDebugLog() {
