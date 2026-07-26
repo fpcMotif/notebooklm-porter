@@ -131,6 +131,7 @@ export function DebugPanel() {
         </div>
         <div class="mb-2 flex items-center gap-1">
           <input
+            aria-label="Filter debug log"
             type="text"
             class="flex-1 rounded border border-gray-200 px-2 py-1 text-xs"
             placeholder="Filter scope / msg / data…"
@@ -138,6 +139,7 @@ export function DebugPanel() {
             onInput={(e) => setDebugQuery(e.currentTarget.value)}
           />
           <select
+            aria-label="Debug level"
             class="rounded border border-gray-200 px-1 py-1 text-xs"
             value={debugLevel}
             onChange={(e) => setDebugLevel(e.currentTarget.value as 'all' | DebugLevel)}

@@ -73,6 +73,7 @@ export function NotebookPicker({
       {hasAccounts && (
         <div class="mt-3 flex items-center gap-2">
           <select
+            aria-label="NotebookLM notebook"
             class="flex-1 rounded border border-gray-200 px-2 py-1 text-sm"
             value={selectedNotebookId}
             disabled={controlsDisabled}
@@ -105,6 +106,7 @@ export function NotebookPicker({
       {hasAccounts && (
         <div class="mt-2 flex items-center gap-2">
           <input
+            aria-label="New notebook title"
             type="text"
             class="flex-1 rounded border border-gray-200 px-2 py-1 text-sm"
             placeholder="New notebook title…"

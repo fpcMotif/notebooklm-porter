@@ -20,6 +20,7 @@ export function AccountPicker({
     <div class="mb-3 flex items-center gap-2">
       {settings.accounts.length > 0 && (
         <select
+          aria-label="NotebookLM account"
           class="flex-1 rounded border border-gray-200 px-2 py-1 text-sm"
           value={settings.nblmAuthuser}
           disabled={controlsDisabled}

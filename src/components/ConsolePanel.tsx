@@ -51,6 +51,7 @@ export function ConsolePanel({
           <>
             <div class="flex items-center gap-2">
               <select
+                aria-label="Notebook to manage"
                 class="flex-1 rounded border border-gray-200 px-2 py-1 text-sm"
                 value={selectedNotebookId}
                 disabled={controlsDisabled}
