@@ -14,11 +14,11 @@ WXT, Convex, and Effect conventions.
 
 | Disposition | Count | Action |
 | --- | ---: | --- |
-| Fix now | 10 | Small, behavior-preserving fixes |
+| Fixed | 10 | Small, behavior-preserving fixes |
 | Defer | 1 | Needs a focused component split |
 | No fix | 140 | False positive, intentional semantics, or no material impact |
 
-### Fix now
+### Fixed
 
 - `no-loading-flag-reset-outside-finally` (1): `DebugPanel` can stay busy if
   `runPromise` rejects.
@@ -47,6 +47,13 @@ WXT, Convex, and Effect conventions.
   debug data to JSON-safe values; the other use is a small test snapshot.
 - Performance hints (12): tiny fixed lists or readable single-purpose
   pipelines. No measured hot-path problem.
+
+## Verification
+
+- Full React Doctor scan: 141 warnings, down 10; score 47, up from 46.
+- Changed-scope React Doctor scan against `main`: no issues.
+- `bun run check`: passed; 73 files and 888 tests passed; production build
+  passed. Oxlint kept one existing warning for Convex's `_id` field.
 
 ## Full inventory
 
