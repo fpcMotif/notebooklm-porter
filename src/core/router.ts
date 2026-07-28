@@ -377,6 +377,20 @@ const handlers: Handlers = {
 }
 
 /**
+ * Origin + path only. NotebookLM's `batchexecute` URLs carry the signed-in
+ * session id in `f.sid`, and these strings surface in the popup, its tooltips
+ * and the copyable debug log — the query string must never reach any of them.
+ */
+export function displayUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return url
+  }
+}
+
+/**
  * Central seam mapping the tagged error taxonomy (design §4) to friendly,
  * user-facing strings. Every message handler funnels its failure channel
  * through this ONE place so the wire shape (`PorterReply`) stays a plain
@@ -409,14 +423,20 @@ function toFriendlyError<A, R>(
       HttpStatusError: (e) =>
         Effect.succeed({
           ok: false as const,
-          error: `Request to ${e.url} failed (${e.status})`,
+          error: `Request to ${displayUrl(e.url)} failed (${e.status})`,
         }),
       FetchError: (e) =>
-        Effect.succeed({ ok: false as const, error: `Network request to ${e.url} failed` }),
+        Effect.succeed({
+          ok: false as const,
+          error: `Network request to ${displayUrl(e.url)} failed`,
+        }),
       StorageError: (e) =>
         Effect.succeed({ ok: false as const, error: `Storage error on "${e.key}"` }),
       ExtractionError: (e) =>
-        Effect.succeed({ ok: false as const, error: `Couldn't read ${e.url}: ${e.reason}` }),
+        Effect.succeed({
+          ok: false as const,
+          error: `Couldn't read ${displayUrl(e.url)}: ${e.reason}`,
+        }),
       AlarmError: (e) =>
         Effect.succeed({ ok: false as const, error: `Queue ${e.operation} failed` }),
       IpcError: (e) => Effect.succeed({ ok: false as const, error: e.reason }),
