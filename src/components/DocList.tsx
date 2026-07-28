@@ -4,6 +4,7 @@ import type { SourceDoc } from '../core/model/types'
 import { watchForTarget, watchTargetLabel } from '../core/popup/watches'
 import { canWatchSource } from '../core/watch/eligibility'
 import type { WatchView } from '../core/watch/watch'
+import { CloseIcon, SiteIcon } from './icons'
 
 interface DocListProps {
   docs: readonly SourceDoc[]
@@ -17,6 +18,8 @@ interface DocListProps {
   watchError: string | undefined
   onWatch: (docId: string) => void
   onUnwatch: (watchId: string) => void
+  removeBusy: boolean
+  onRemove: (docId: string) => void
 }
 
 export function DocList({
@@ -31,10 +34,19 @@ export function DocList({
   watchError,
   onWatch,
   onUnwatch,
+  removeBusy,
+  onRemove,
 }: DocListProps) {
+  if (docs.length === 0 && watchError === undefined) return null
+
   return (
     <>
-      <ul class="space-y-2">
+      <div class="eyebrow mb-2">
+        Queue · <span class="num">{docs.length}</span>
+      </div>
+      {/* Capped so the queue can't push "Send to NotebookLM" past Chrome's 600px
+          popup height once a handful of sources are staged. */}
+      <ul class="card max-h-56 overflow-y-auto">
         {docs.map((doc) => {
           const docWatches = watches.filter((watch) => watch.sourceDocId === doc.id)
           const canWatch = canWatchSource(doc)
@@ -44,52 +56,91 @@ export function DocList({
             selectedNotebookTarget,
           )
           return (
-            <li key={doc.id} class="rounded border border-gray-200 p-2">
-              <span class="font-medium">{doc.title}</span>
-              <span class="ml-1 text-gray-400">
-                {doc.kind === 'playlist'
-                  ? '(playlist overview + individual videos)'
-                  : `(${doc.wordCount.toLocaleString()} words)`}
+            <li key={doc.id} class="q-row">
+              <span class="site-chip site-chip--sm">
+                <SiteIcon site={doc.site} />
               </span>
-              {docWatches.map((watch) => (
-                <div key={watch.id} class="mt-1 flex items-center gap-2 text-xs text-gray-500">
-                  <span>
-                    Auto-sync {watchTargetLabel(watch, currentAccountBinding, notebooks)} ·{' '}
-                    {watch.status === 'active'
-                      ? `next ${new Date(watch.nextRunAt).toLocaleString()}`
-                      : 'disabled'}
-                  </span>
-                  {watch.lastError && <span class="text-red-600">{watch.lastError}</span>}
-                  <button
-                    type="button"
-                    class="text-red-600 disabled:opacity-50"
-                    disabled={unwatchBusy}
-                    onClick={() => onUnwatch(watch.id)}
-                  >
-                    Stop
-                  </button>
-                </div>
-              ))}
-              {canWatch &&
-                selectedNotebookTarget !== undefined &&
-                (watchForSelectedNotebook === undefined ||
-                  watchForSelectedNotebook.status === 'disabled') && (
-                  <button
-                    type="button"
-                    class="mt-1 text-xs text-blue-600 disabled:opacity-50"
-                    disabled={watchBusy || accountBusy}
-                    onClick={() => onWatch(doc.id)}
-                  >
-                    {watchForSelectedNotebook?.status === 'disabled'
-                      ? 'Resume watch every 6 hours'
-                      : 'Watch every 6 hours'}
-                  </button>
-                )}
+              <div class="min-w-0 flex-1">
+                <span class="row-title block" title={doc.title}>
+                  {doc.title}
+                </span>
+                <span class="caption block">
+                  {doc.kind === 'playlist' ? (
+                    'Playlist · overview + individual videos'
+                  ) : (
+                    <>
+                      <span class="num">{doc.wordCount.toLocaleString()}</span> words
+                    </>
+                  )}
+                </span>
+                {docWatches.map((watch) => (
+                  <div key={watch.id} class="caption mt-1">
+                    {/* Stop stays on its own row: a long lastError used to push it
+                        out of the card, where `overflow: hidden` made it unclickable. */}
+                    <div class="flex items-baseline gap-2">
+                      <span class="min-w-0 flex-1 truncate">
+                        Auto-sync {watchTargetLabel(watch, currentAccountBinding, notebooks)} ·{' '}
+                        {watch.status === 'active' ? (
+                          <>
+                            next{' '}
+                            <span class="num">{new Date(watch.nextRunAt).toLocaleString()}</span>
+                          </>
+                        ) : (
+                          'disabled'
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        class="btn-link btn-link-destructive shrink-0"
+                        disabled={unwatchBusy}
+                        onClick={() => onUnwatch(watch.id)}
+                      >
+                        Stop
+                      </button>
+                    </div>
+                    {watch.lastError && (
+                      <p class="line-clamp-2 text-destructive-text" title={watch.lastError}>
+                        {watch.lastError}
+                      </p>
+                    )}
+                  </div>
+                ))}
+                {canWatch &&
+                  selectedNotebookTarget !== undefined &&
+                  (watchForSelectedNotebook === undefined ||
+                    watchForSelectedNotebook.status === 'disabled') && (
+                    <button
+                      type="button"
+                      class="btn-link mt-1"
+                      disabled={watchBusy || accountBusy}
+                      onClick={() => onWatch(doc.id)}
+                    >
+                      {watchForSelectedNotebook?.status === 'disabled'
+                        ? 'Resume watch every 6 hours'
+                        : 'Watch every 6 hours'}
+                    </button>
+                  )}
+              </div>
+              <span class="q-row-actions">
+                <button
+                  type="button"
+                  class="btn-icon btn-icon-sm"
+                  aria-label={`Remove ${doc.title} from the queue`}
+                  disabled={removeBusy}
+                  onClick={() => onRemove(doc.id)}
+                >
+                  <CloseIcon size={12} />
+                </button>
+              </span>
             </li>
           )
         })}
       </ul>
-      {watchError && <p class="mt-2 text-xs text-red-600">{watchError}</p>}
+      {watchError && (
+        <p class="status-text line-clamp-3" data-tone="error" role="status" title={watchError}>
+          {watchError}
+        </p>
+      )}
     </>
   )
 }

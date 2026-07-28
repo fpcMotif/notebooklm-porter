@@ -4,6 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>NotebookLM Porter</title>
+    <!--
+      Chrome auto-sizes the popup from the first layout and refuses to shrink it
+      again until the load event fires. In dev the stylesheet arrives as a JS
+      module, so that first layout is unstyled and a wide one sticks for the
+      whole session. This inline copy of the width lands before any script runs.
+    -->
+    <style>
+      html,
+      body {
+        width: 360px;
+      }
+    </style>
   </head>
   <body>
     <div id="app"></div>

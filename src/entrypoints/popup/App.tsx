@@ -5,6 +5,7 @@ import { CaptureButton } from '../../components/CaptureButton'
 import { ConsolePanel } from '../../components/ConsolePanel'
 import { DebugPanel } from '../../components/DebugPanel'
 import { DocList } from '../../components/DocList'
+import { ChevronRightIcon } from '../../components/icons'
 import { NotebookPicker } from '../../components/NotebookPicker'
 import { accountBindingFor, notebookTargetFor } from '../../core/accounts/ownership'
 import { Tabs } from '../../core/fx/services'
@@ -152,6 +153,17 @@ export function App() {
     }),
   )
 
+  // `porter/delete-doc` has always existed in the background; without a control
+  // the queue only ever grew, and every past capture was re-sent on each ingest.
+  const removeDocAction = useAction<[string]>((docId) =>
+    Effect.gen(function* () {
+      const client = yield* PorterClient
+      const result = yield* Effect.result(client.request({ type: 'porter/delete-doc', docId }))
+      yield* popupRefresh.refresh()
+      if (Result.isFailure(result)) return yield* Effect.fail(result.failure)
+    }),
+  )
+
   const backupAction = useAction<[]>(() =>
     Effect.gen(function* () {
       setBackupResult(undefined)
@@ -209,69 +221,90 @@ export function App() {
   }
 
   return (
-    <div class="p-4 font-sans text-sm">
-      <h1 class="mb-1 text-base font-semibold">NotebookLM Porter</h1>
-      <AccountPicker
-        settings={settings}
-        controlsDisabled={controlsDisabled}
-        discoverBusy={notebookPending.discover}
-        onSelectAccount={(authuser) => {
-          notebookWorkspace.markManualTarget()
-          void selectAccount(authuser)
-        }}
-        onFindAccounts={() => void popupRuntime.runPromise(notebookWorkspace.discoverAccounts())}
-      />
-      {notebooksError && <p class="mb-3 text-xs text-red-600">{notebooksError}</p>}
-      <CaptureButton
-        capturable={capturable}
-        canEnrichTranscripts={canEnrichTranscripts}
-        enrichTranscripts={enrichTranscripts}
-        onEnrichChange={setEnrichTranscripts}
-        busy={captureAction.busy}
-        error={captureAction.error}
-        onCapture={() => captureAction.run()}
-      />
-      <DocList
-        docs={docs}
-        watches={watches}
-        notebooks={notebooks}
-        selectedNotebookTarget={selectedNotebookTarget}
-        currentAccountBinding={currentAccountBinding}
-        accountBusy={accountBusy}
-        watchBusy={watchAction.busy}
-        unwatchBusy={unwatchAction.busy}
-        watchError={watchError}
-        onWatch={(docId) => watchAction.run(docId)}
-        onUnwatch={(watchId) => unwatchAction.run(watchId)}
-      />
-      {docs.length > 0 && (
-        <NotebookPicker
-          hasAccounts={settings.accounts.length > 0}
-          notebooks={notebooks}
-          selectedNotebookId={selectedNotebookId}
-          stickyPreselected={stickyPreselected}
-          hasSelectedTarget={selectedNotebookTarget !== undefined}
-          onSelectNotebook={(id) => notebookWorkspace.selectNotebook(id)}
+    <div class="px-4 pb-4 pt-3">
+      <div class="zone flex items-center justify-between gap-3">
+        <h1 class="wordmark shrink-0">NotebookLM Porter</h1>
+        <AccountPicker
+          settings={settings}
           controlsDisabled={controlsDisabled}
-          refreshBusy={notebookPending.refresh}
-          onRefresh={() => void popupRuntime.runPromise(notebookWorkspace.refreshNotebooks())}
-          newNotebookTitle={newNotebookTitle}
-          onNewNotebookTitleChange={(value) => notebookWorkspace.editNewNotebookTitle(value)}
-          createBusy={notebookPending.create}
-          onCreate={() => void popupRuntime.runPromise(notebookWorkspace.createNotebook())}
-          ingestBusy={ingestAction.busy}
-          onIngest={() => ingestAction.run(docs.map((doc) => doc.id))}
-          queueSummary={queueSummary}
-          ingestError={ingestError}
-          retryBusy={retryQueueAction.busy}
-          onRetry={() => retryQueueAction.run(queueSummary?.retryJobIds ?? [])}
-          backupBusy={backupAction.busy}
-          onBackup={() => backupAction.run()}
-          backupResult={backupResult}
-          exportVaultBusy={exportVaultAction.busy}
-          onExportVault={() => exportVaultAction.run()}
-          exportVaultResult={exportVaultResult}
+          discoverBusy={notebookPending.discover}
+          onSelectAccount={(authuser) => {
+            notebookWorkspace.markManualTarget()
+            void selectAccount(authuser)
+          }}
+          onFindAccounts={() => void popupRuntime.runPromise(notebookWorkspace.discoverAccounts())}
         />
+      </div>
+      {notebooksError && (
+        <p
+          class="status-text mb-3 line-clamp-3"
+          data-tone="error"
+          role="status"
+          title={notebooksError}
+        >
+          {notebooksError}
+        </p>
+      )}
+      <div class="zone">
+        <CaptureButton
+          capturable={capturable}
+          canEnrichTranscripts={canEnrichTranscripts}
+          enrichTranscripts={enrichTranscripts}
+          onEnrichChange={setEnrichTranscripts}
+          busy={captureAction.busy}
+          error={captureAction.error}
+          onCapture={() => captureAction.run()}
+        />
+      </div>
+      {docs.length > 0 && (
+        <div class="zone">
+          <DocList
+            docs={docs}
+            watches={watches}
+            notebooks={notebooks}
+            selectedNotebookTarget={selectedNotebookTarget}
+            currentAccountBinding={currentAccountBinding}
+            accountBusy={accountBusy}
+            watchBusy={watchAction.busy}
+            unwatchBusy={unwatchAction.busy}
+            watchError={watchError}
+            onWatch={(docId) => watchAction.run(docId)}
+            onUnwatch={(watchId) => unwatchAction.run(watchId)}
+            removeBusy={removeDocAction.busy}
+            onRemove={(docId) => removeDocAction.run(docId)}
+          />
+        </div>
+      )}
+      {docs.length > 0 && (
+        <div class="zone">
+          <NotebookPicker
+            hasAccounts={settings.accounts.length > 0}
+            notebooks={notebooks}
+            selectedNotebookId={selectedNotebookId}
+            stickyPreselected={stickyPreselected}
+            hasSelectedTarget={selectedNotebookTarget !== undefined}
+            onSelectNotebook={(id) => notebookWorkspace.selectNotebook(id)}
+            controlsDisabled={controlsDisabled}
+            refreshBusy={notebookPending.refresh}
+            onRefresh={() => void popupRuntime.runPromise(notebookWorkspace.refreshNotebooks())}
+            newNotebookTitle={newNotebookTitle}
+            onNewNotebookTitleChange={(value) => notebookWorkspace.editNewNotebookTitle(value)}
+            createBusy={notebookPending.create}
+            onCreate={() => void popupRuntime.runPromise(notebookWorkspace.createNotebook())}
+            ingestBusy={ingestAction.busy}
+            onIngest={() => ingestAction.run(docs.map((doc) => doc.id))}
+            queueSummary={queueSummary}
+            ingestError={ingestError}
+            retryBusy={retryQueueAction.busy}
+            onRetry={() => retryQueueAction.run(queueSummary?.retryJobIds ?? [])}
+            backupBusy={backupAction.busy}
+            onBackup={() => backupAction.run()}
+            backupResult={backupResult}
+            exportVaultBusy={exportVaultAction.busy}
+            onExportVault={() => exportVaultAction.run()}
+            exportVaultResult={exportVaultResult}
+          />
+        </div>
       )}
       <ConsolePanel
         hasAccounts={settings.accounts.length > 0}
@@ -288,43 +321,49 @@ export function App() {
           void popupRuntime.runPromise(notebookWorkspace.retrySource(sourceId))
         }
       />
-      <details class="mt-3">
-        <summary class="cursor-pointer text-gray-500">Settings</summary>
-        <div class="mt-2">
-          <label class="mb-1 block text-gray-700" for="drive-client-id">
+      <details class="section">
+        <summary class="section-summary">
+          <ChevronRightIcon class="section-chevron" />
+          Settings
+        </summary>
+        <div class="section-body">
+          <label class="field-label mb-1 block" for="drive-client-id">
             Drive OAuth Client ID
           </label>
           <input
             id="drive-client-id"
             type="text"
-            class="w-full rounded border border-gray-200 px-2 py-1 text-sm"
+            class="input w-full"
             value={settings.driveClientId ?? ''}
             onInput={(e) => void updateDriveClientId(e.currentTarget.value)}
           />
-          {driveError && <p class="mt-1 text-xs text-red-600">{driveError}</p>}
-          <p class="mt-1 text-xs text-gray-400">
-            OAuth client (Chrome Extension type) from Google Cloud Console
-          </p>
-          <label class="mt-3 flex items-center gap-2 text-gray-700">
+          {driveError && (
+            <p class="status-text" data-tone="error" role="status">
+              {driveError}
+            </p>
+          )}
+          <p class="caption mt-1">OAuth client (Chrome Extension type) from Google Cloud Console</p>
+          <label class="caption mt-3 flex cursor-pointer items-start gap-2">
             <input
               type="checkbox"
+              class="checkbox mt-0.5"
               checked={settings.autoExportVault}
               onChange={(e) => void updateAutoExportVault(e.currentTarget.checked)}
             />
             Auto-export every capture to the Obsidian vault
           </label>
-          <label class="mb-1 mt-3 block text-gray-700" for="convex-url">
+          <label class="field-label mb-1 mt-3 block" for="convex-url">
             Convex deployment URL
           </label>
           <input
             id="convex-url"
             type="text"
-            class="w-full rounded border border-gray-200 px-2 py-1 text-sm"
+            class="input w-full"
             placeholder="https://your-deployment.convex.cloud"
             value={settings.convexUrl ?? ''}
             onInput={(e) => void updateConvexUrl(e.currentTarget.value)}
           />
-          <p class="mt-1 text-xs text-gray-400">
+          <p class="caption mt-1">
             Optional: enables remote selector/RPC profiles and cloud-mirrored state (https URL,
             takes effect on the next background start). Leave empty to stay fully local.
           </p>
