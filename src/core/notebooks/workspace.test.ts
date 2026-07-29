@@ -664,6 +664,18 @@ describe('notebook workspace', () => {
     expect(workspace.snapshot().pending.driveUpdate).toBe(false)
   })
 
+  it('keeps a half-typed Convex URL the server sanitizes away', async () => {
+    const workspace = makeNotebookWorkspace()
+    // `https:` doesn't parse, so update-settings answers without the key. The
+    // field is typed on every keystroke — losing the draft here empties the input.
+    const layer = porterClientTest({
+      'porter/update-settings': () => ({ ok: true, settings: settings() }),
+    })
+    await Effect.runPromise(workspace.updateConvexUrl('https:').pipe(Effect.provide(layer)))
+
+    expect(workspace.snapshot().settings.convexUrl).toBe('https:')
+  })
+
   it('does not let an older bootstrap overwrite a later Drive edit', async () => {
     const workspace = makeNotebookWorkspace()
     const loaded = deferred<{ settings: PorterSettings }>()

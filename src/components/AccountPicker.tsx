@@ -1,3 +1,5 @@
+import { RefreshIcon } from './icons'
+
 interface AccountPickerProps {
   settings: {
     readonly nblmAuthuser: number
@@ -16,11 +18,14 @@ export function AccountPicker({
   onSelectAccount,
   onFindAccounts,
 }: AccountPickerProps) {
+  const hasAccounts = settings.accounts.length > 0
+
   return (
-    <div class="mb-3 flex items-center gap-2">
-      {settings.accounts.length > 0 && (
+    <div class="flex min-w-0 items-center gap-1">
+      {hasAccounts && (
         <select
-          class="flex-1 rounded border border-gray-200 px-2 py-1 text-sm"
+          aria-label="NotebookLM account"
+          class="select select-ghost h-7 min-w-0 max-w-44 pl-2 text-[13px]"
           value={settings.nblmAuthuser}
           disabled={controlsDisabled}
           onChange={(e) => onSelectAccount(Number(e.currentTarget.value))}
@@ -32,22 +37,27 @@ export function AccountPicker({
           ))}
         </select>
       )}
-      <button
-        type="button"
-        class={
-          settings.accounts.length > 0
-            ? 'text-gray-500 disabled:opacity-50'
-            : 'text-blue-600 disabled:opacity-50'
-        }
-        disabled={controlsDisabled}
-        onClick={onFindAccounts}
-      >
-        {discoverBusy
-          ? 'Finding accounts…'
-          : settings.accounts.length > 0
-            ? '↻'
-            : '↻ find accounts'}
-      </button>
+      {hasAccounts ? (
+        <button
+          type="button"
+          class="btn-icon btn-icon-sm"
+          aria-label={discoverBusy ? 'Finding accounts…' : 'Find accounts'}
+          disabled={controlsDisabled}
+          onClick={onFindAccounts}
+        >
+          {discoverBusy ? <span class="spinner" /> : <RefreshIcon />}
+        </button>
+      ) : (
+        <button
+          type="button"
+          class="btn btn-outline btn-sm"
+          disabled={controlsDisabled}
+          onClick={onFindAccounts}
+        >
+          {discoverBusy ? <span class="spinner" /> : <RefreshIcon size={12} />}
+          {discoverBusy ? 'Finding accounts…' : 'Find accounts'}
+        </button>
+      )}
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import type { NotebookMeta } from '../core/notebooks/model'
 import type { NotebookWorkspacePending, SourceConsoleSnapshot } from '../core/notebooks/workspace'
+import { ChevronRightIcon } from './icons'
 
 interface ConsolePanelProps {
   hasAccounts: boolean
@@ -34,29 +35,33 @@ export function ConsolePanel({
 
   return (
     <details
-      class="mt-3"
+      class="section"
       onToggle={(e) => {
         if (e.currentTarget.open && notebooks.length === 0 && hasAccounts) onLoadNotebooks()
       }}
     >
-      <summary class="cursor-pointer text-gray-500">Manage notebook sources</summary>
-      <div class="mt-2">
-        <p class="mb-2 text-xs text-gray-400">
+      <summary class="section-summary">
+        <ChevronRightIcon class="section-chevron" />
+        Manage notebook sources
+      </summary>
+      <div class="section-body">
+        <p class="caption mb-2">
           Scan a NotebookLM notebook for duplicate sources and failed loads, then remove or retry
           them.
         </p>
         {!hasAccounts ? (
-          <p class="text-xs text-gray-400">Find your NotebookLM accounts first (↻ above).</p>
+          <p class="caption">Find your NotebookLM accounts first — use “Find accounts” above.</p>
         ) : (
           <>
             <div class="flex items-center gap-2">
               <select
-                class="flex-1 rounded border border-gray-200 px-2 py-1 text-sm"
+                aria-label="Notebook to manage"
+                class="select min-w-0 flex-1"
                 value={selectedNotebookId}
                 disabled={controlsDisabled}
                 onChange={(e) => onSelectNotebook(e.currentTarget.value)}
               >
-                <option value="" disabled>
+                <option value="" disabled selected={selectedNotebookId === ''}>
                   Choose a notebook…
                 </option>
                 {notebooks.map((notebook) => (
@@ -67,7 +72,7 @@ export function ConsolePanel({
               </select>
               <button
                 type="button"
-                class="rounded bg-blue-600 px-3 py-1 text-white disabled:opacity-50"
+                class="btn btn-outline"
                 disabled={
                   consoleBusy ||
                   accountBusy ||
@@ -77,51 +82,58 @@ export function ConsolePanel({
                 }
                 onClick={onScan}
               >
+                {sourceConsole.pending === 'scan' && <span class="spinner" />}
                 {sourceConsole.pending === 'scan' ? 'Scanning…' : 'Scan'}
               </button>
             </div>
             {sourceConsole.status && (
-              <p class="mt-1 text-xs text-gray-500">{sourceConsole.status}</p>
+              <p class="status-text" data-tone="neutral" role="status">
+                {sourceConsole.status}
+              </p>
             )}
             {sourceConsole.scan && (
               <div class="mt-2 space-y-2">
-                <p class="text-xs text-gray-500">
-                  {sourceConsole.scan.sources.length} sources · {sourceConsole.scan.duplicateCount}{' '}
-                  duplicate
+                <p class="caption">
+                  <span class="num">{sourceConsole.scan.sources.length}</span> sources ·{' '}
+                  <span class="num">{sourceConsole.scan.duplicateCount}</span> duplicate
                   {sourceConsole.scan.duplicateCount === 1 ? '' : 's'} ·{' '}
-                  {sourceConsole.scan.failed.length} failed
+                  <span class="num">{sourceConsole.scan.failed.length}</span> failed
                 </p>
                 {sourceConsole.scan.duplicateCount > 0 && (
                   <button
                     type="button"
-                    class="w-full rounded bg-red-600 px-3 py-2 text-white disabled:opacity-50"
+                    class="btn btn-destructive w-full"
                     disabled={consoleBusy || accountBusy}
                     onClick={onDedupe}
                   >
+                    {sourceConsole.pending === 'dedupe' && <span class="spinner" />}
                     {sourceConsole.pending === 'dedupe'
                       ? 'Removing…'
                       : `Remove ${sourceConsole.scan.duplicateCount} duplicate${sourceConsole.scan.duplicateCount === 1 ? '' : 's'}`}
                   </button>
                 )}
                 {sourceConsole.scan.duplicateGroups.map((group) => (
-                  <div key={group.key} class="rounded border border-gray-200 p-2 text-xs">
-                    <div class="font-medium">Keep: {group.keep.title}</div>
-                    <div class="text-gray-500">
+                  <div key={group.key} class="card p-2 text-xs">
+                    <div class="text-xs font-medium">Keep: {group.keep.title}</div>
+                    <div class="caption">
                       Remove {group.remove.length}: {group.remove.map((s) => s.title).join(', ')}
                     </div>
                   </div>
                 ))}
                 {sourceConsole.scan.failed.map((diagnosis) => (
-                  <div key={diagnosis.source.id} class="rounded border border-red-200 p-2 text-xs">
-                    <div class="font-medium text-red-700">{diagnosis.source.title}</div>
-                    <div class="text-gray-500">{diagnosis.reason}</div>
+                  <div key={diagnosis.source.id} class="card p-2 text-xs">
+                    <div class="text-xs font-medium text-destructive-text">
+                      {diagnosis.source.title}
+                    </div>
+                    <div class="caption">{diagnosis.reason}</div>
                     {diagnosis.retry === 'refresh' && (
                       <button
                         type="button"
-                        class="mt-1 text-blue-600 disabled:opacity-50"
+                        class="btn-link mt-1"
                         disabled={consoleBusy || accountBusy}
                         onClick={() => onRetrySource(diagnosis.source.id)}
                       >
+                        {sourceConsole.pending === 'retry' && <span class="spinner" />}
                         {sourceConsole.pending === 'retry' ? 'Retrying…' : 'Retry load'}
                       </button>
                     )}
@@ -129,7 +141,7 @@ export function ConsolePanel({
                 ))}
                 {sourceConsole.scan.duplicateCount === 0 &&
                   sourceConsole.scan.failed.length === 0 && (
-                    <p class="text-xs text-gray-400">No duplicate or failed sources found.</p>
+                    <p class="caption">No duplicate or failed sources found.</p>
                   )}
               </div>
             )}

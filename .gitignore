@@ -6,3 +6,6 @@ coverage/
 .DS_Store
 stats.html
 .superpowers/
+.claude/
+.agents/
+skills-lock.json

@@ -1,3 +1,5 @@
+import { GlobeIcon } from './icons'
+
 interface CaptureButtonProps {
   capturable: string | undefined
   canEnrichTranscripts: boolean
@@ -20,11 +22,12 @@ export function CaptureButton({
   return (
     <>
       {capturable ? (
-        <div class="mb-3">
+        <div>
           {canEnrichTranscripts && (
-            <label class="mb-2 flex cursor-pointer items-start gap-2 text-sm text-gray-700">
+            <label class="caption mb-2 flex cursor-pointer items-start gap-2">
               <input
                 type="checkbox"
+                class="checkbox mt-0.5"
                 checked={enrichTranscripts}
                 disabled={busy}
                 onChange={(event) => onEnrichChange(event.currentTarget.checked)}
@@ -37,17 +40,27 @@ export function CaptureButton({
           )}
           <button
             type="button"
-            class="w-full rounded bg-blue-600 px-3 py-2 text-white disabled:opacity-50"
+            class="btn btn-outline btn-lg w-full"
             disabled={busy}
             onClick={onCapture}
           >
+            {busy && <span class="spinner" />}
             {busy ? 'Capturing…' : capturable}
           </button>
         </div>
       ) : (
-        <p class="mb-3 text-gray-500">Nothing capturable on this page.</p>
+        <p class="caption flex items-center gap-2 py-0.5">
+          <span class="site-chip site-chip--sm">
+            <GlobeIcon size={12} />
+          </span>
+          Nothing capturable on this page.
+        </p>
       )}
-      {error && <p class="mb-3 text-red-600">{error}</p>}
+      {error && (
+        <p class="status-text line-clamp-3" data-tone="error" role="status" title={error}>
+          {error}
+        </p>
+      )}
     </>
   )
 }

@@ -1,3 +1,4 @@
+import { DownloadIcon, RefreshIcon } from './icons'
 import type { NotebookMeta } from '../core/notebooks/model'
 import type { QueueSummary } from '../core/queue/queue'
 
@@ -68,17 +69,29 @@ export function NotebookPicker({
   onExportVault,
   exportVaultResult,
 }: NotebookPickerProps) {
+  const queueToneIsError =
+    ingestError !== undefined || (queueSummary?.failed ?? 0) > 0 || (queueSummary?.blocked ?? 0) > 0
+
   return (
     <>
       {hasAccounts && (
-        <div class="mt-3 flex items-center gap-2">
+        <label class="field-label mb-1.5 block" for="notebook-select">
+          Notebook
+        </label>
+      )}
+      {hasAccounts && (
+        <div class="flex items-center gap-2">
           <select
-            class="flex-1 rounded border border-gray-200 px-2 py-1 text-sm"
+            id="notebook-select"
+            aria-label="NotebookLM notebook"
+            class="select min-w-0 flex-1"
             value={selectedNotebookId}
             disabled={controlsDisabled}
             onChange={(e) => onSelectNotebook(e.currentTarget.value)}
           >
-            <option value="" disabled>
+            {/* Chrome won't auto-select a disabled option, so without an explicit
+                `selected` the picker renders blank whenever nothing is chosen. */}
+            <option value="" disabled selected={selectedNotebookId === ''}>
               Choose a notebook…
             </option>
             {notebooks.map((notebook) => (
@@ -89,31 +102,31 @@ export function NotebookPicker({
           </select>
           <button
             type="button"
-            class="text-gray-500 disabled:opacity-50"
+            class="btn-icon"
+            aria-label={refreshBusy ? 'Loading…' : 'Refresh notebooks'}
             disabled={controlsDisabled || refreshBusy}
             onClick={onRefresh}
           >
-            {refreshBusy ? 'Loading…' : '↻'}
+            {refreshBusy ? <span class="spinner" /> : <RefreshIcon />}
           </button>
         </div>
       )}
       {hasAccounts && stickyPreselected && (
-        <p class="mt-1 text-xs text-gray-400">
-          Remembered from last time — pick another to change it.
-        </p>
+        <p class="caption mt-1">Remembered from last time — pick another to change it.</p>
       )}
       {hasAccounts && (
         <div class="mt-2 flex items-center gap-2">
           <input
+            aria-label="New notebook title"
             type="text"
-            class="flex-1 rounded border border-gray-200 px-2 py-1 text-sm"
+            class="input flex-1"
             placeholder="New notebook title…"
             value={newNotebookTitle}
-            onChange={(e) => onNewNotebookTitleChange(e.currentTarget.value)}
+            onInput={(e) => onNewNotebookTitleChange(e.currentTarget.value)}
           />
           <button
             type="button"
-            class="rounded border border-gray-300 px-2 py-1 text-gray-700 disabled:opacity-50"
+            class="btn btn-outline"
             disabled={
               controlsDisabled || refreshBusy || createBusy || newNotebookTitle.trim() === ''
             }
@@ -123,33 +136,58 @@ export function NotebookPicker({
           </button>
         </div>
       )}
-      <button
-        type="button"
-        class="mt-2 w-full rounded bg-blue-600 px-3 py-2 text-white disabled:opacity-50"
-        disabled={controlsDisabled || ingestBusy || !hasSelectedTarget}
-        onClick={onIngest}
-      >
-        {ingestBusy ? 'Sending…' : 'Send to NotebookLM'}
-      </button>
-      {(queueSummary !== undefined || ingestError !== undefined) && (
-        <div
-          class={`mt-1 text-xs ${ingestError !== undefined || (queueSummary?.failed ?? 0) > 0 || (queueSummary?.blocked ?? 0) > 0 ? 'text-red-600' : 'text-gray-500'}`}
+      {/* Without an account there is no destination, so a permanently disabled
+          primary button would be the only thing here — say what's missing instead. */}
+      {hasAccounts ? (
+        <button
+          type="button"
+          class="btn btn-primary btn-lg mt-3 w-full"
+          disabled={controlsDisabled || ingestBusy || !hasSelectedTarget}
+          onClick={onIngest}
         >
+          {ingestBusy && <span class="spinner" />}
+          {ingestBusy ? 'Sending…' : 'Send to NotebookLM'}
+        </button>
+      ) : (
+        <p class="caption">
+          Connect a NotebookLM account with “Find accounts” above to send these sources. You can
+          still back them up or export them.
+        </p>
+      )}
+      {(queueSummary !== undefined || ingestError !== undefined) && (
+        <div class="status-text" data-tone={queueToneIsError ? 'error' : 'neutral'} role="status">
           {queueSummary !== undefined && (
             <p>
-              {queueSummary.queued} queued; continues in background
-              {queueSummary.failed > 0 && ` · ${queueSummary.failed} failed`}
-              {queueSummary.uncertain > 0 && ` · ${queueSummary.uncertain} need review`}
-              {queueSummary.blocked > 0 && ` · ${queueSummary.blocked} need a new target`}
+              <span class="num">{queueSummary.queued}</span> queued; continues in background
+              {queueSummary.failed > 0 && (
+                <>
+                  {' · '}
+                  <span class="num">{queueSummary.failed}</span> failed
+                </>
+              )}
+              {queueSummary.uncertain > 0 && (
+                <>
+                  {' · '}
+                  <span class="num">{queueSummary.uncertain}</span> need review
+                </>
+              )}
+              {queueSummary.blocked > 0 && (
+                <>
+                  {' · '}
+                  <span class="num">{queueSummary.blocked}</span> need a new target
+                </>
+              )}
             </p>
           )}
           {(ingestError ?? queueSummary?.error) !== undefined && (
-            <p>{ingestError ?? queueSummary?.error}</p>
+            <p class="line-clamp-3" title={ingestError ?? queueSummary?.error}>
+              {ingestError ?? queueSummary?.error}
+            </p>
           )}
           {(queueSummary?.retryJobIds.length ?? 0) > 0 && (
             <button
               type="button"
-              class="mt-1 rounded border border-gray-300 px-2 py-1 text-gray-700 disabled:opacity-50"
+              class="btn btn-outline btn-sm mt-1"
               disabled={retryBusy}
               onClick={onRetry}
             >
@@ -158,29 +196,33 @@ export function NotebookPicker({
           )}
         </div>
       )}
-      <button
-        type="button"
-        class="mt-2 w-full rounded border border-gray-300 px-3 py-2 text-gray-700 disabled:opacity-50"
-        disabled={backupBusy}
-        onClick={onBackup}
-      >
-        {backupBusy ? 'Backing up…' : 'Back up to Drive'}
-      </button>
+      <div class="mt-3 grid grid-cols-2 gap-2">
+        <button type="button" class="btn btn-outline" disabled={backupBusy} onClick={onBackup}>
+          {backupBusy && <span class="spinner" />}
+          {backupBusy ? 'Backing up…' : 'Back up to Drive'}
+        </button>
+        <button
+          type="button"
+          class="btn btn-outline"
+          title="Markdown tree for Obsidian"
+          disabled={exportVaultBusy}
+          onClick={onExportVault}
+        >
+          {exportVaultBusy ? <span class="spinner" /> : <DownloadIcon size={12} />}
+          {exportVaultBusy ? 'Exporting…' : 'Export vault'}
+        </button>
+      </div>
       {backupResult && (
-        <p class={`mt-1 text-xs ${backupResult.isError ? 'text-red-600' : 'text-gray-500'}`}>
+        <p class="status-text" data-tone={backupResult.isError ? 'error' : 'success'} role="status">
           {backupResult.text}
         </p>
       )}
-      <button
-        type="button"
-        class="mt-2 w-full rounded border border-gray-300 px-3 py-2 text-gray-700 disabled:opacity-50"
-        disabled={exportVaultBusy}
-        onClick={onExportVault}
-      >
-        {exportVaultBusy ? 'Exporting…' : 'Export vault (.md tree)'}
-      </button>
       {exportVaultResult && (
-        <p class={`mt-1 text-xs ${exportVaultResult.isError ? 'text-red-600' : 'text-gray-500'}`}>
+        <p
+          class="status-text"
+          data-tone={exportVaultResult.isError ? 'error' : 'success'}
+          role="status"
+        >
           {exportVaultResult.text}
         </p>
       )}

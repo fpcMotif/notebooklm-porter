@@ -12,7 +12,7 @@ import {
   youtubeSourceEntry,
 } from './ingest/rpc/testing'
 import type { ThreadSourceDoc, VideoSourceDoc } from './model/types'
-import { domainsForMessage, handlePorterMessage, MESSAGE_DOMAINS } from './router'
+import { displayUrl, domainsForMessage, handlePorterMessage, MESSAGE_DOMAINS } from './router'
 import { DEFAULT_SETTINGS } from './settings'
 import { LEDGER_STORAGE_KEY, loadLedger } from './store/ledger'
 
@@ -950,5 +950,24 @@ describe('domainsForMessage / MESSAGE_DOMAINS', () => {
     ]
     assert.strictEqual(Object.keys(MESSAGE_DOMAINS).length, messageTypes.length)
     assert.deepStrictEqual(Object.keys(MESSAGE_DOMAINS).toSorted(), messageTypes.toSorted())
+  })
+})
+
+describe('displayUrl', () => {
+  it('drops the query string so a batchexecute session id never reaches the UI', () => {
+    const url =
+      'https://notebooklm.google.com/_/LabsTailwindUi/data/batchexecute?rpcids=CCqFvf&f.sid=-8452110293847562910&bl=boq_labs-tailwind-frontend&_reqid=1284563'
+    assert.strictEqual(
+      displayUrl(url),
+      'https://notebooklm.google.com/_/LabsTailwindUi/data/batchexecute',
+    )
+  })
+
+  it('keeps a plain url intact and passes through anything unparseable', () => {
+    assert.strictEqual(
+      displayUrl('https://www.youtube.com/playlist'),
+      'https://www.youtube.com/playlist',
+    )
+    assert.strictEqual(displayUrl('not a url'), 'not a url')
   })
 })
