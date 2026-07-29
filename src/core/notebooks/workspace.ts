@@ -195,6 +195,7 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
     | { readonly generation: number; readonly operation: SourceConsoleOperation }
     | undefined
   let hasLocalDriveClientId = false
+  let hasLocalConvexUrl = false
   const listeners = new Set<(snapshot: NotebookWorkspaceSnapshot) => void>()
 
   /** Whether the current selection is the sticky route the user hasn't overridden — the "remembered" hint. */
@@ -340,18 +341,29 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
     if (isCurrentNotebook(generation)) setPending({ [operation]: false })
   }
 
-  function preserveLocalDriveClientId(settings: PorterSettings): DeepReadonly<PorterSettings> {
-    if (!hasLocalDriveClientId) return copySettings(settings)
-    const { driveClientId: _driveClientId, ...rest } = settings
-    const current = state.settings.driveClientId
+  /**
+   * Both text settings are typed a character at a time and both are sanitized on
+   * write — `updateSettings` drops a convexUrl that isn't a parseable https URL,
+   * so a half-typed `https:` comes back stripped. Keep whichever field the user
+   * has been editing, or the round-trip clears the input mid-keystroke and the
+   * value can only ever be pasted.
+   */
+  function preserveLocalDrafts(settings: PorterSettings): DeepReadonly<PorterSettings> {
+    if (!hasLocalDriveClientId && !hasLocalConvexUrl) return copySettings(settings)
+    const { driveClientId: _driveClientId, convexUrl: _convexUrl, ...rest } = settings
+    const driveClientId = hasLocalDriveClientId
+      ? state.settings.driveClientId
+      : settings.driveClientId
+    const convexUrl = hasLocalConvexUrl ? state.settings.convexUrl : settings.convexUrl
     return copySettings({
       ...rest,
-      ...(current !== undefined ? { driveClientId: current } : {}),
+      ...(driveClientId !== undefined ? { driveClientId } : {}),
+      ...(convexUrl !== undefined ? { convexUrl } : {}),
     })
   }
 
   function applyAccountSettings(incoming: PorterSettings): void {
-    const settings = preserveLocalDriveClientId(incoming)
+    const settings = preserveLocalDrafts(incoming)
     const accountChanged =
       state.settings.nblmAuthuser !== settings.nblmAuthuser ||
       activeEmail(state.settings) !== activeEmail(settings)
@@ -743,21 +755,22 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
           client.request({ type: 'porter/update-settings', patch: { autoExportVault } }),
         )
         if (Result.isSuccess(result)) {
-          patch({ settings: preserveLocalDriveClientId(result.success.settings) })
+          patch({ settings: preserveLocalDrafts(result.success.settings) })
         }
       }),
     updateConvexUrl: (convexUrl) =>
       Effect.gen(function* () {
-        // Optimistic like the vault toggle: show the typed value, then let the
-        // persisted (validated + normalized) settings round-trip win — an
-        // empty or non-https URL clears the field on the server.
+        // Optimistic like the vault toggle, except the typed value also becomes a
+        // local draft: the server clears any empty or non-https URL, so letting the
+        // round-trip win outright would wipe the input on every keystroke.
+        hasLocalConvexUrl = true
         patch({ settings: { ...state.settings, convexUrl } })
         const client = yield* PorterClient
         const result = yield* Effect.result(
           client.request({ type: 'porter/update-settings', patch: { convexUrl } }),
         )
         if (Result.isSuccess(result)) {
-          patch({ settings: preserveLocalDriveClientId(result.success.settings) })
+          patch({ settings: preserveLocalDrafts(result.success.settings) })
         }
       }),
     scanSourceConsole: () =>
