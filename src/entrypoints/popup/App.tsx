@@ -256,25 +256,22 @@ export function App() {
           onCapture={() => captureAction.run()}
         />
       </div>
-      {docs.length > 0 && (
-        <div class="zone">
-          <DocList
-            docs={docs}
-            watches={watches}
-            notebooks={notebooks}
-            selectedNotebookTarget={selectedNotebookTarget}
-            currentAccountBinding={currentAccountBinding}
-            accountBusy={accountBusy}
-            watchBusy={watchAction.busy}
-            unwatchBusy={unwatchAction.busy}
-            watchError={watchError}
-            onWatch={(docId) => watchAction.run(docId)}
-            onUnwatch={(watchId) => unwatchAction.run(watchId)}
-            removeBusy={removeDocAction.busy}
-            onRemove={(docId) => removeDocAction.run(docId)}
-          />
-        </div>
-      )}
+      <DocList
+        docs={docs}
+        watches={watches}
+        notebooks={notebooks}
+        selectedNotebookTarget={selectedNotebookTarget}
+        currentAccountBinding={currentAccountBinding}
+        accountBusy={accountBusy}
+        watchBusy={watchAction.busy}
+        unwatchBusy={unwatchAction.busy}
+        watchError={watchError}
+        onWatch={(docId) => watchAction.run(docId)}
+        onUnwatch={(watchId) => unwatchAction.run(watchId)}
+        removeBusy={removeDocAction.busy}
+        removeError={removeDocAction.error}
+        onRemove={(docId) => removeDocAction.run(docId)}
+      />
       {docs.length > 0 && (
         <div class="zone">
           <NotebookPicker
