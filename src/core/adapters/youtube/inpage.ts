@@ -49,6 +49,7 @@ export const TILE_TAGS = [
   'ytd-video-renderer', // search/subscriptions video tile (legacy component)
   'ytd-compact-video-renderer', // watch-page up-next/related sidebar tile
   'ytd-playlist-panel-video-renderer', // watch-page playlist-panel entry
+  'ytd-playlist-video-renderer', // playlist-page video tile
   'ytd-reel-item-renderer', // Shorts shelf tile (legacy component)
   'ytm-shorts-lockup-view-model-v2', // Shorts shelf tile (current component)
   'ytm-shorts-lockup-view-model',
@@ -139,4 +140,22 @@ function classifyPlaylistHref(href: string): InPageCapture | undefined {
  */
 export function resolveWatchPageCapture(pageUrl: string): InPageCapture | undefined {
   return classifyVideoHref(pageUrl)
+}
+
+/**
+ * Resolves the capturable target for the *current* desktop playlist page
+ * (playlist-header chip). The header is a whole-list target, so unlike tile
+ * and watch-page links the `list=` param is the identity and every other
+ * param (index, v, tracking) is dropped. Mix/Radio ids require a watch-page
+ * video identity for their bounded snapshot, so this header cannot capture
+ * them safely from a `/playlist` URL.
+ */
+export function resolvePlaylistPageCapture(pageUrl: string): InPageCapture | undefined {
+  const absolute = toYoutubeUrl(pageUrl)
+  if (absolute === undefined || absolute.pathname !== '/playlist') return undefined
+  const listId = absolute.searchParams.get('list')
+  if (listId === null || listId === '' || listId.startsWith('RD') || listId.startsWith('UL')) {
+    return undefined
+  }
+  return { url: `https://www.youtube.com/playlist?list=${listId}`, kind: 'playlist' }
 }

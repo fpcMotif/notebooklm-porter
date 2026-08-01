@@ -12,6 +12,19 @@
 import { type NotebookSource, sourceKindFromCode, sourceStatusFromCode } from '../sources/model'
 import type { NotebookMeta } from '../../notebooks/model'
 
+/**
+ * NotebookLM's product origin (Google migrated it off `notebooklm.google.com`
+ * in 2026-08 — that host now just redirects here). Every other module that
+ * needs the origin — manifest host permissions, the content-script match
+ * pattern, the DOM-tier tab/URL builder, the friendly "not signed in"
+ * message — imports it from here rather than repeating the literal, so a
+ * future Google-side rename is this one line.
+ */
+export const NOTEBOOKLM_ORIGIN = 'https://notebook.google.com'
+
+/** Manifest/content-script match pattern derived from {@link NOTEBOOKLM_ORIGIN}. */
+export const NOTEBOOKLM_HOST_PATTERN = `${NOTEBOOKLM_ORIGIN}/*`
+
 export const RPC_IDS = {
   addSource: 'izAoDd',
   addSourceFile: 'o4cbdc',
@@ -39,7 +52,7 @@ export const TEMPLATE_BLOCK = [
 ]
 
 export function homeUrl(authuser: number): string {
-  return `https://notebooklm.google.com/?authuser=${authuser}`
+  return `${NOTEBOOKLM_ORIGIN}/?authuser=${authuser}`
 }
 
 export function buildRpcUrl(opts: {
@@ -56,7 +69,7 @@ export function buildRpcUrl(opts: {
   params.set('hl', 'en')
   params.set('rt', 'c')
   params.set('authuser', String(opts.authuser))
-  return `https://notebooklm.google.com/_/LabsTailwindUi/data/batchexecute?${params.toString()}`
+  return `${NOTEBOOKLM_ORIGIN}/_/LabsTailwindUi/data/batchexecute?${params.toString()}`
 }
 
 /** f.req wraps a single RPC call; 'generic' is the fixed call-type literal NBLM expects. */

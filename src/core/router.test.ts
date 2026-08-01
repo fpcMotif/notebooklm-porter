@@ -549,7 +549,7 @@ describe('handlePorterMessage', () => {
         }).pipe(Effect.provide(layer))
         assert.deepStrictEqual(reply, {
           ok: false,
-          error: 'Not signed in to notebooklm.google.com for account 0 — open it and sign in',
+          error: 'Not signed in to notebook.google.com for account 0 — open it and sign in',
         })
       }),
     )
@@ -782,7 +782,7 @@ describe('handlePorterMessage', () => {
 
         assert.deepStrictEqual(reply, {
           ok: false,
-          error: 'Not signed in to notebooklm.google.com for account 0 — open it and sign in',
+          error: 'Not signed in to notebook.google.com for account 0 — open it and sign in',
         })
         const status = yield* handlePorterMessage({ type: 'porter/queue-status' }).pipe(
           Effect.provide(layer),
@@ -951,7 +951,7 @@ describe('handlePorterMessage', () => {
       }).pipe(Effect.provide(layer))
       assert.deepStrictEqual(reply, {
         ok: false,
-        error: 'Not signed in to notebooklm.google.com for account 0 — open it and sign in',
+        error: 'Not signed in to notebook.google.com for account 0 — open it and sign in',
       })
     }),
   )

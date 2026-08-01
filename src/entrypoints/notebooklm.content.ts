@@ -1,5 +1,5 @@
 /**
- * NotebookLM ingest assist. Runs on notebooklm.google.com; on
+ * NotebookLM ingest assist. Runs on notebook.google.com; on
  * 'porter/dom-deliver' it will drive the Add Source dialog for one immutable
  * unit. It deliberately stays pre-submit until an authenticated selector
  * profile is observed and reviewed against a disposable NotebookLM notebook.
@@ -10,6 +10,7 @@ import {
   type DomDeliveryResult,
 } from '../core/ingest/dom/contracts'
 import { activeDomSelectorProfile } from '../core/ingest/dom/selectors'
+import { NOTEBOOKLM_HOST_PATTERN } from '../core/ingest/rpc/protocol'
 import {
   applyRemoteProfile,
   REMOTE_PROFILE_KEY,
@@ -18,7 +19,7 @@ import {
 import { hasMessageType } from '../core/messaging'
 
 export default defineContentScript({
-  matches: ['https://notebooklm.google.com/*'],
+  matches: [NOTEBOOKLM_HOST_PATTERN],
   main() {
     // The SW-side loader owns fetch/cache; this context only re-applies the
     // validated cache so selector lookups here match the queue's routing.

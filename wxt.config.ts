@@ -2,12 +2,15 @@ import { defineConfig } from 'wxt'
 import preact from '@preact/preset-vite'
 import tailwindcss from '@tailwindcss/vite'
 import { allHostPermissions } from './src/core/adapters/registry'
+import { NOTEBOOKLM_HOST_PATTERN } from './src/core/ingest/rpc/protocol'
 
 /**
  * NotebookLM's own origin — the ingest-assist content script runs there,
  * and it is a host permission even though it's not a capture adapter.
+ * Sourced from protocol.ts so the manifest can't drift from the domain
+ * every runtime fetch actually targets.
  */
-const NOTEBOOKLM_HOST = 'https://notebooklm.google.com/*'
+const NOTEBOOKLM_HOST = NOTEBOOKLM_HOST_PATTERN
 
 /** Drive backup (design §2) uploads via the SW — a host permission is what makes that fetch CORS-exempt. */
 const DRIVE_HOST = 'https://www.googleapis.com/*'

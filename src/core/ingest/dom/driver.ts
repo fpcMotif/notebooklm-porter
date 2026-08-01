@@ -7,6 +7,7 @@
  */
 import { Context, Effect, Result } from 'effect'
 import { IpcError } from '../../fx/errors'
+import { NOTEBOOKLM_ORIGIN } from '../rpc/protocol'
 import {
   isTargetNotebookUrl,
   normalizeDomDeliveryResult,
@@ -43,7 +44,7 @@ const DOM_RELAY_ATTEMPTS = 4
 const DOM_RELAY_RETRY_DELAY = '250 millis'
 
 function notebookTabBaseUrl(notebookId: string): string {
-  return `https://notebooklm.google.com/notebook/${encodeURIComponent(notebookId)}`
+  return `${NOTEBOOKLM_ORIGIN}/notebook/${encodeURIComponent(notebookId)}`
 }
 
 export function notebookTabUrl(notebookId: string, authuser: number): string {

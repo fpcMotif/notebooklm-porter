@@ -38,7 +38,7 @@ describe('makeDomTabs', () => {
 
       assert.deepStrictEqual(result, { status: 'sent' })
       assert.deepStrictEqual(calls, [
-        ['query', { url: 'https://notebooklm.google.com/notebook/nb-1*' }],
+        ['query', { url: 'https://notebook.google.com/notebook/nb-1*' }],
         ['create', { active: true, url: notebookTabUrl('nb-1', 2) }],
         ['sendMessage', 42, { type: 'porter/dom-deliver', request: domRequest }],
       ])

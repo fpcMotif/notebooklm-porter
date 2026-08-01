@@ -100,8 +100,8 @@ describe('parseNotebookSources', () => {
 
 describe('homeUrl', () => {
   it('threads authuser through the home url', () => {
-    expect(homeUrl(0)).toBe('https://notebooklm.google.com/?authuser=0')
-    expect(homeUrl(3)).toBe('https://notebooklm.google.com/?authuser=3')
+    expect(homeUrl(0)).toBe('https://notebook.google.com/?authuser=0')
+    expect(homeUrl(3)).toBe('https://notebook.google.com/?authuser=3')
   })
 })
 
@@ -114,7 +114,7 @@ describe('buildRpcUrl', () => {
       sourcePath: '/',
     })
     expect(url).toBe(
-      'https://notebooklm.google.com/_/LabsTailwindUi/data/batchexecute' +
+      'https://notebook.google.com/_/LabsTailwindUi/data/batchexecute' +
         '?rpcids=wXbhsf&source-path=%2F&f.sid=-1234567890&hl=en&rt=c&authuser=0',
     )
   })
@@ -127,7 +127,7 @@ describe('buildRpcUrl', () => {
       sourcePath: '/notebook/some-id-123',
     })
     expect(url).toBe(
-      'https://notebooklm.google.com/_/LabsTailwindUi/data/batchexecute' +
+      'https://notebook.google.com/_/LabsTailwindUi/data/batchexecute' +
         '?rpcids=izAoDd&source-path=%2Fnotebook%2Fsome-id-123&f.sid=abc&hl=en&rt=c&authuser=2',
     )
   })
@@ -136,7 +136,7 @@ describe('buildRpcUrl', () => {
     const url = buildRpcUrl({ rpcId: RPC_IDS.listNotebooks, authuser: 0 })
     expect(url).not.toContain('f.sid')
     expect(url).toBe(
-      'https://notebooklm.google.com/_/LabsTailwindUi/data/batchexecute' +
+      'https://notebook.google.com/_/LabsTailwindUi/data/batchexecute' +
         '?rpcids=wXbhsf&source-path=%2F&hl=en&rt=c&authuser=0',
     )
   })

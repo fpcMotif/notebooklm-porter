@@ -1,4 +1,5 @@
 import { isRecord } from '../../fx/guards'
+import { NOTEBOOKLM_ORIGIN } from '../rpc/protocol'
 import type { IngestUnit } from '../units'
 
 /** One visible-tab attempt for an immutable queue unit. */
@@ -50,7 +51,7 @@ export function isTargetNotebookUrl(url: string, notebookId: string): boolean {
     const parsed = new URL(url)
     const targetPath = `/notebook/${encodeURIComponent(notebookId)}`
     return (
-      parsed.origin === 'https://notebooklm.google.com' &&
+      parsed.origin === NOTEBOOKLM_ORIGIN &&
       (parsed.pathname === targetPath || parsed.pathname === `${targetPath}/`)
     )
   } catch {

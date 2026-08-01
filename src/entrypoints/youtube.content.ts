@@ -1,7 +1,8 @@
 /**
- * YouTube in-page NotebookLM Porter UI (issues #21 + #23):
+ * YouTube in-page NotebookLM Porter UI (issues #21 + #23 + #24):
  * - Tile three-dot item + thumbnail hover add (sticky auto-enqueue)
  * - Watch-page action-bar pill with Create New Notebook / Choose Notebook
+ * - Playlist-header pill — same chip, same menu, whole-list capture
  *
  * Pure resolution/planning lives in `core/adapters/youtube/inpage*.ts`
  * (unit-tested). This file is DOM glue only — exercised by the real
@@ -15,6 +16,7 @@ import {
 } from '../core/adapters/youtube/inpage-add'
 import {
   resolveInPageCapture,
+  resolvePlaylistPageCapture,
   resolveWatchPageCapture,
   TILE_TAGS,
   type InPageCapture,
@@ -42,6 +44,28 @@ const WATCH_ACTIONS_SELECTORS = [
   '#actions-inner #top-level-buttons-computed',
 ] as const
 
+/**
+ * Candidate containers for the playlist-header action area (feature-detect;
+ * fail soft). YouTube renders the playlist header through two different
+ * component families depending on rollout bucket:
+ * - Modern: `yt-flexible-actions-view-model` inside `yt-page-header-view-model`
+ * - Legacy: `#play-buttons` inside `ytd-playlist-sidebar-primary-info-renderer`
+ */
+const PLAYLIST_HEADER_SELECTORS = [
+  'yt-flexible-actions-view-model',
+  'ytd-playlist-sidebar-primary-info-renderer #play-buttons',
+  'ytd-playlist-sidebar-primary-info-renderer #menu',
+] as const
+
+const PLAYLIST_TITLE_SELECTORS = [
+  'yt-page-header-view-model h1',
+  'yt-page-header-view-model [role="heading"]',
+  'ytd-playlist-sidebar-primary-info-renderer h1',
+  'ytd-playlist-sidebar-primary-info-renderer #title',
+  'ytd-playlist-header-renderer h1',
+  'ytd-playlist-header-renderer #title',
+] as const
+
 const TILE_QUERY = TILE_TAGS.join(',')
 
 const TILE_LABEL = 'Add to NotebookLM'
@@ -53,7 +77,8 @@ const HOVER_BUTTON_CLASS = 'porter-hover-add'
 const HOVER_VISIBLE_CLASS = 'porter-hover-add-visible'
 const STYLE_ELEMENT_ID = 'porter-inpage-style'
 const HOVER_HIDE_DELAY_MS = 250
-const CHIP_HOST_ID = 'porter-watch-chip-host'
+const WATCH_CHIP_HOST_ID = 'porter-watch-chip-host'
+const PLAYLIST_CHIP_HOST_ID = 'porter-playlist-chip-host'
 
 const NOTEBOOKLM_MARK_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
   <path fill="currentColor" d="M6 4.5h7.2c2.4 0 4.3 1.9 4.3 4.3 0 1.5-.8 2.9-2 3.6 1.5.7 2.5 2.2 2.5 3.9 0 2.4-1.9 4.3-4.3 4.3H6V4.5zm2.4 2.2v3.8h4.4c.9 0 1.6-.7 1.6-1.6s-.7-1.6-1.6-1.6H8.4zm0 6v4.2h4.8c1 0 1.8-.8 1.8-1.8s-.8-1.8-1.8-1.8H8.4z"/>
@@ -74,6 +99,8 @@ let pendingMenuCapture: InPageCapture | undefined
 let chipBusy = false
 let openMenuRoot: HTMLElement | undefined
 let openMenuCleanup: (() => void) | undefined
+let openMenuChip: HTMLButtonElement | undefined
+let openMenuHostId: string | undefined
 
 async function sendPorterMessage<K extends PorterMessage['type']>(
   msg: Extract<PorterMessage, { type: K }>,
@@ -269,12 +296,23 @@ function ensureStylesInjected(): void {
       background: var(--yt-spec-icon-inactive, #b3261e);
     }
 
-    #${CHIP_HOST_ID} {
+    #${WATCH_CHIP_HOST_ID},
+    #${PLAYLIST_CHIP_HOST_ID} {
       display: inline-flex;
       align-items: center;
       margin-left: 8px;
       position: relative;
       vertical-align: middle;
+    }
+
+    ytd-playlist-sidebar-primary-info-renderer #play-buttons > #${PLAYLIST_CHIP_HOST_ID} {
+      display: inline-flex !important;
+      flex: 0 0 auto;
+      min-width: max-content;
+      margin-left: 8px;
+    }
+    #${PLAYLIST_CHIP_HOST_ID} .porter-chip-btn {
+      min-width: max-content;
     }
     .porter-chip-btn {
       display: inline-flex;
@@ -537,35 +575,58 @@ function injectMenuItem(listbox: Element, capture: InPageCapture): void {
   )
 }
 
-// --- Watch action-bar chip --------------------------------------------
+// --- Chip menu + header hosts ------------------------------------------
 
-function readWatchVideoTitle(): string {
-  const candidates = [
-    document.querySelector('h1.ytd-watch-metadata yt-formatted-string'),
-    document.querySelector('ytd-watch-metadata h1'),
-    document.querySelector('#title h1'),
-    document.querySelector('h1.title'),
-  ]
-  for (const el of candidates) {
-    const text = el?.textContent?.trim()
+function textFromSelectors(selectors: readonly string[]): string | undefined {
+  for (const selector of selectors) {
+    const text = document.querySelector(selector)?.textContent?.trim()
     if (text) return text
   }
+  return undefined
+}
+
+function youtubeDocumentTitle(): string {
   return document.title.replace(/ - YouTube$/i, '').trim()
 }
 
-function findWatchActionsContainer(): Element | undefined {
-  for (const selector of WATCH_ACTIONS_SELECTORS) {
+function readWatchVideoTitle(): string {
+  return (
+    textFromSelectors([
+      'h1.ytd-watch-metadata yt-formatted-string',
+      'ytd-watch-metadata h1',
+      '#title h1',
+      'h1.title',
+    ]) ?? youtubeDocumentTitle()
+  )
+}
+
+function readPlaylistTitle(): string {
+  const fallback = youtubeDocumentTitle()
+  return textFromSelectors(PLAYLIST_TITLE_SELECTORS) ?? (fallback || 'YouTube playlist')
+}
+
+function queryFirstSelector(selectors: readonly string[]): Element | undefined {
+  for (const selector of selectors) {
     const el = document.querySelector(selector)
     if (el !== null) return el
   }
   return undefined
 }
 
+function findWatchActionsContainer(): Element | undefined {
+  return queryFirstSelector(WATCH_ACTIONS_SELECTORS)
+}
+
+function findPlaylistHeaderContainer(): Element | undefined {
+  return queryFirstSelector(PLAYLIST_HEADER_SELECTORS)
+}
+
 function setChipState(
   button: HTMLButtonElement,
   state: 'idle' | 'busy' | 'open' | CaptureOutcome['status'] | 'guide',
-  label = CHIP_LABEL,
+  label?: string,
 ): void {
+  const idleLabel = label ?? button.dataset.porterLabel ?? CHIP_LABEL
   button.disabled = state === 'busy'
   button.dataset.porterState = state
   const text = button.querySelector('.porter-chip-label')
@@ -581,16 +642,18 @@ function setChipState(
               ? 'Captured'
               : state === 'guide'
                 ? 'Connect Porter'
-                : label
+                : idleLabel
   }
   button.setAttribute(
     'aria-label',
-    state === 'guide' ? 'Open Porter to connect a NotebookLM account' : CHIP_LABEL,
+    state === 'guide' ? 'Open Porter to connect a NotebookLM account' : idleLabel,
   )
   button.setAttribute('aria-expanded', state === 'open' ? 'true' : 'false')
 }
 
-function closeChipMenu(): void {
+function closeChipMenu(hostId?: string): void {
+  if (hostId !== undefined && openMenuHostId !== hostId) return
+
   if (openMenuCleanup !== undefined) {
     openMenuCleanup()
     openMenuCleanup = undefined
@@ -599,8 +662,11 @@ function closeChipMenu(): void {
     openMenuRoot.remove()
     openMenuRoot = undefined
   }
-  const chip = document.querySelector<HTMLButtonElement>(`#${CHIP_HOST_ID} .porter-chip-btn`)
-  if (chip !== null && chip.dataset.porterState === 'open') setChipState(chip, 'idle')
+  if (openMenuChip !== undefined && openMenuChip.dataset.porterState === 'open') {
+    setChipState(openMenuChip, 'idle')
+  }
+  openMenuChip = undefined
+  openMenuHostId = undefined
 }
 
 function menuButton(
@@ -631,11 +697,16 @@ function menuButton(
   return btn
 }
 
-function renderRootMenu(menu: HTMLElement, chip: HTMLButtonElement, capture: InPageCapture): void {
+function renderRootMenu(
+  menu: HTMLElement,
+  chip: HTMLButtonElement,
+  capture: InPageCapture,
+  readTitle: () => string,
+): void {
   menu.replaceChildren()
   menu.append(
     menuButton(CREATE_LABEL, PLUS_SVG, () => {
-      void handleCreate(chip, capture)
+      void handleCreate(chip, capture, readTitle)
     }),
   )
   const divider = document.createElement('hr')
@@ -643,12 +714,16 @@ function renderRootMenu(menu: HTMLElement, chip: HTMLButtonElement, capture: InP
   menu.append(divider)
   menu.append(
     menuButton(CHOOSE_LABEL, BOOKMARK_SVG, () => {
-      void handleChooseOpen(menu, chip, capture)
+      void handleChooseOpen(menu, chip, capture, readTitle)
     }),
   )
 }
 
-async function handleCreate(chip: HTMLButtonElement, capture: InPageCapture): Promise<void> {
+async function handleCreate(
+  chip: HTMLButtonElement,
+  capture: InPageCapture,
+  readTitle: () => string,
+): Promise<void> {
   if (chipBusy) return
   chipBusy = true
   closeChipMenu()
@@ -661,7 +736,7 @@ async function handleCreate(chip: HTMLButtonElement, capture: InPageCapture): Pr
     const account = settings === undefined ? undefined : activeInPageAccount(settings)
     const plan = planInPageAdd('create', {
       url: capture.url,
-      videoTitle: readWatchVideoTitle(),
+      sourceTitle: readTitle(),
       account,
       notebooks: [],
     })
@@ -691,6 +766,7 @@ async function handleChooseOpen(
   menu: HTMLElement,
   chip: HTMLButtonElement,
   capture: InPageCapture,
+  readTitle: () => string,
 ): Promise<void> {
   menu.replaceChildren()
   const caption = document.createElement('div')
@@ -729,7 +805,7 @@ async function handleChooseOpen(
   const preferred = preferredChooseNotebookId(settings, notebooks, capture.url)
   menu.replaceChildren()
   menu.append(
-    menuButton('← Back', '', () => renderRootMenu(menu, chip, capture), {
+    menuButton('← Back', '', () => renderRootMenu(menu, chip, capture, readTitle), {
       className: 'porter-menu-back',
     }),
   )
@@ -738,7 +814,7 @@ async function handleChooseOpen(
   menu.append(divider)
   menu.append(
     menuButton('Refresh list', '', () => {
-      void handleChooseOpen(menu, chip, capture)
+      void handleChooseOpen(menu, chip, capture, readTitle)
     }),
   )
 
@@ -751,19 +827,20 @@ async function handleChooseOpen(
   }
 
   for (const notebook of notebooks) {
-    const label =
-      preferred === notebook.id ? `${notebook.title} (suggested)` : notebook.title || notebook.id
-    menu.append(
-      menuButton(label, BOOKMARK_SVG, () => {
-        void handleChoosePick(chip, capture, account, notebook.id, notebooks)
-      }),
-    )
+    const notebookTitle = notebook.title.trim() || notebook.id
+    const label = preferred === notebook.id ? `${notebookTitle} (suggested)` : notebookTitle
+    const item = menuButton(label, BOOKMARK_SVG, () => {
+      void handleChoosePick(chip, capture, readTitle, account, notebook.id, notebooks)
+    })
+    item.dataset.porterNotebookId = notebook.id
+    menu.append(item)
   }
 }
 
 async function handleChoosePick(
   chip: HTMLButtonElement,
   capture: InPageCapture,
+  readTitle: () => string,
   account: { authuser: number; accountEmail: string },
   notebookId: string,
   notebooks: readonly NotebookMeta[],
@@ -775,7 +852,7 @@ async function handleChoosePick(
   try {
     const plan = planInPageAdd('choose', {
       url: capture.url,
-      videoTitle: readWatchVideoTitle(),
+      sourceTitle: readTitle(),
       account,
       chosenNotebookId: notebookId,
       notebooks,
@@ -797,15 +874,22 @@ async function handleChoosePick(
   }
 }
 
-function openChipMenu(host: HTMLElement, chip: HTMLButtonElement, capture: InPageCapture): void {
+function openChipMenu(
+  host: HTMLElement,
+  chip: HTMLButtonElement,
+  capture: InPageCapture,
+  readTitle: () => string,
+): void {
   closeChipMenu()
   const menu = document.createElement('div')
   menu.className = 'porter-menu'
   menu.setAttribute('role', 'menu')
   menu.tabIndex = -1
-  renderRootMenu(menu, chip, capture)
+  renderRootMenu(menu, chip, capture, readTitle)
   host.appendChild(menu)
   openMenuRoot = menu
+  openMenuChip = chip
+  openMenuHostId = host.id
   setChipState(chip, 'open')
 
   const onDocPointer = (event: Event) => {
@@ -834,58 +918,106 @@ function openChipMenu(host: HTMLElement, chip: HTMLButtonElement, capture: InPag
   menu.querySelector<HTMLElement>('.porter-menu-item')?.focus()
 }
 
-function ensureWatchChip(): void {
-  const capture = resolveWatchPageCapture(location.href)
-  const existing = document.getElementById(CHIP_HOST_ID)
+type ChipConfig = {
+  hostId: string
+  label: string
+  captureDatasetKey: string
+  findContainer: () => Element | undefined
+  resolveCapture: () => InPageCapture | undefined
+  readTitle: () => string
+}
+
+const WATCH_CHIP_CONFIG: ChipConfig = {
+  hostId: WATCH_CHIP_HOST_ID,
+  label: CHIP_LABEL,
+  captureDatasetKey: 'porterVideoUrl',
+  findContainer: findWatchActionsContainer,
+  resolveCapture: () => resolveWatchPageCapture(location.href),
+  readTitle: readWatchVideoTitle,
+}
+
+const PLAYLIST_CHIP_CONFIG: ChipConfig = {
+  hostId: PLAYLIST_CHIP_HOST_ID,
+  label: 'Add to NotebookLM',
+  captureDatasetKey: 'porterPlaylistUrl',
+  findContainer: findPlaylistHeaderContainer,
+  resolveCapture: () => resolvePlaylistPageCapture(location.href),
+  readTitle: readPlaylistTitle,
+}
+
+function ensureCaptureChip(config: ChipConfig): void {
+  const capture = config.resolveCapture()
+  const existing = document.getElementById(config.hostId)
 
   if (capture === undefined) {
-    closeChipMenu()
+    closeChipMenu(config.hostId)
     existing?.remove()
     return
   }
 
-  const container = findWatchActionsContainer()
+  const container = config.findContainer()
   if (container === undefined) {
-    // Action bar not ready / A/B layout — fail soft; tiles still work.
+    // Action area not ready / A/B layout — fail soft; tiles still work.
     return
   }
 
   if (existing !== null) {
     // Re-parent if YouTube rebuilt the actions row.
     if (existing.parentElement !== container) container.appendChild(existing)
+    existing.dataset.porterLabel = config.label
     const chip = existing.querySelector<HTMLButtonElement>('.porter-chip-btn')
-    if (chip !== null) chip.dataset.porterVideoUrl = capture.url
+    if (chip !== null) {
+      chip.dataset.porterLabel = config.label
+      chip.dataset[config.captureDatasetKey] = capture.url
+      if (chip.dataset.porterState === 'idle') setChipState(chip, 'idle', config.label)
+    }
     return
   }
-
   const host = document.createElement('div')
-  host.id = CHIP_HOST_ID
+  host.id = config.hostId
+  host.dataset.porterLabel = config.label
   const chip = document.createElement('button')
   chip.type = 'button'
   chip.className = 'porter-chip-btn'
-  chip.dataset.porterVideoUrl = capture.url
+  chip.dataset[config.captureDatasetKey] = capture.url
+  chip.dataset.porterLabel = config.label
   const icon = document.createElement('span')
   icon.className = 'porter-chip-icon'
   icon.innerHTML = NOTEBOOKLM_MARK_SVG
   const label = document.createElement('span')
   label.className = 'porter-chip-label'
-  label.textContent = CHIP_LABEL
+  label.textContent = config.label
   chip.append(icon, label)
-  setChipState(chip, 'idle')
+  setChipState(chip, 'idle', config.label)
   chip.addEventListener('click', (event) => {
     event.preventDefault()
     event.stopPropagation()
     if (chipBusy) return
-    const current = resolveWatchPageCapture(location.href)
-    if (current === undefined) return
-    if (openMenuRoot !== undefined) {
-      closeChipMenu()
+    const current = config.resolveCapture()
+    if (current === undefined) {
+      closeChipMenu(config.hostId)
       return
     }
-    openChipMenu(host, chip, current)
+    chip.dataset[config.captureDatasetKey] = current.url
+    if (openMenuRoot !== undefined) {
+      if (openMenuHostId === config.hostId) {
+        closeChipMenu()
+        return
+      }
+      closeChipMenu()
+    }
+    openChipMenu(host, chip, current, config.readTitle)
   })
   host.appendChild(chip)
   container.appendChild(host)
+}
+
+function ensureWatchChip(): void {
+  ensureCaptureChip(WATCH_CHIP_CONFIG)
+}
+
+function ensurePlaylistChip(): void {
+  ensureCaptureChip(PLAYLIST_CHIP_CONFIG)
 }
 
 // --- DOM observation ----------------------------------------------------
@@ -927,6 +1059,7 @@ function scheduleScan(): void {
     scanForTiles(document.body)
     scanForOpenMenus(document.body)
     ensureWatchChip()
+    ensurePlaylistChip()
   })
 }
 

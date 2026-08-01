@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveInPageCapture, resolveWatchPageCapture } from './inpage'
+import { resolveInPageCapture, resolvePlaylistPageCapture, resolveWatchPageCapture } from './inpage'
 
 /**
  * Fixtures below are trimmed, real DOM snapshots captured live from
@@ -152,6 +152,19 @@ describe('resolveInPageCapture', () => {
     })
   })
 
+  it('resolves a playlist-page video renderer as a single video, stripping its list/index params', () => {
+    const root = mount(`
+      <ytd-playlist-video-renderer>
+        <a id="video-title" href="/watch?v=dQw4w9WgXcQ&list=PLxyz&index=3"></a>
+      </ytd-playlist-video-renderer>
+    `)
+    const tile = root.querySelector('ytd-playlist-video-renderer')
+    expect(resolveInPageCapture(tile as Element)).toEqual({
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      kind: 'video',
+    })
+  })
+
   it('returns undefined outside any recognized tile', () => {
     const root = mount(`<div><a href="/watch?v=abcdefghijk"></a></div>`)
     const div = root.querySelector('div')
@@ -201,5 +214,48 @@ describe('resolveWatchPageCapture', () => {
   it('returns undefined off the watch/shorts surface', () => {
     expect(resolveWatchPageCapture('https://www.youtube.com/playlist?list=PLxyz')).toBeUndefined()
     expect(resolveWatchPageCapture('https://www.youtube.com/')).toBeUndefined()
+  })
+})
+
+describe('resolvePlaylistPageCapture', () => {
+  it('resolves a playlist page to its canonical whole-list URL', () => {
+    expect(
+      resolvePlaylistPageCapture(
+        'https://www.youtube.com/playlist?list=PLPsZHoZ0uuorKaKyE69ShxwAj4X1Goa_U',
+      ),
+    ).toEqual({
+      url: 'https://www.youtube.com/playlist?list=PLPsZHoZ0uuorKaKyE69ShxwAj4X1Goa_U',
+      kind: 'playlist',
+    })
+  })
+
+  it('strips incidental params (index, video, tracking) from the playlist URL', () => {
+    expect(
+      resolvePlaylistPageCapture(
+        'https://www.youtube.com/playlist?list=PLxyz&index=3&v=dQw4w9WgXcQ&pp=abc',
+      ),
+    ).toEqual({
+      url: 'https://www.youtube.com/playlist?list=PLxyz',
+      kind: 'playlist',
+    })
+  })
+
+  it('does not offer a header target for a Mix/Radio list without its required watch video', () => {
+    expect(
+      resolvePlaylistPageCapture('https://www.youtube.com/playlist?list=RDsF80I-TQiW0'),
+    ).toBeUndefined()
+    expect(
+      resolvePlaylistPageCapture('https://www.youtube.com/playlist?list=ULsF80I-TQiW0'),
+    ).toBeUndefined()
+  })
+
+  it('returns undefined without a list param or off the playlist surface', () => {
+    expect(resolvePlaylistPageCapture('https://www.youtube.com/playlist')).toBeUndefined()
+    expect(resolvePlaylistPageCapture('https://www.youtube.com/playlist?list=')).toBeUndefined()
+    expect(
+      resolvePlaylistPageCapture('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLxyz'),
+    ).toBeUndefined()
+    expect(resolvePlaylistPageCapture('https://www.youtube.com/')).toBeUndefined()
+    expect(resolvePlaylistPageCapture('https://example.com/playlist?list=PLxyz')).toBeUndefined()
   })
 })

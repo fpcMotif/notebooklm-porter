@@ -16,6 +16,7 @@ import { formatCapture } from './format/format'
 import { exportDocs } from './ingest/export'
 import { exportVault } from './ingest/vault'
 import { listSources } from './ingest/rpc/client'
+import { NOTEBOOKLM_ORIGIN } from './ingest/rpc/protocol'
 import {
   removeSourceDuplicates,
   retryNotebookSource,
@@ -41,6 +42,8 @@ import { armNextWatch } from './watch/resync'
 import { loadWatches, saveWatches } from './watch/store'
 import { removeWatch, removeWatchesForSourceDoc, upsertWatch, watchSnapshot } from './watch/watch'
 
+
+const NOTEBOOKLM_HOST = new URL(NOTEBOOKLM_ORIGIN).host
 export type PorterServices = Http | Kv | Identity | DebugLog | Tabs | Alarms
 
 type Handlers = {
@@ -422,7 +425,7 @@ function toFriendlyError<A, R>(
       NotLoggedIn: (e) =>
         Effect.succeed({
           ok: false as const,
-          error: `Not signed in to notebooklm.google.com for account ${e.authuser} — open it and sign in`,
+          error: `Not signed in to ${NOTEBOOKLM_HOST} for account ${e.authuser} — open it and sign in`,
         }),
       ProtocolDrift: (e) =>
         Effect.succeed({

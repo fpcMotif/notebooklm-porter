@@ -38,9 +38,9 @@ describe('DOM delivery contracts', () => {
 
   it('requires the exact requested NotebookLM route before a DOM driver may submit', () => {
     expect(
-      isTargetNotebookUrl('https://notebooklm.google.com/notebook/nb-1?authuser=0', 'nb-1'),
+      isTargetNotebookUrl('https://notebook.google.com/notebook/nb-1?authuser=0', 'nb-1'),
     ).toBe(true)
-    expect(isTargetNotebookUrl('https://notebooklm.google.com/notebook/nb-10', 'nb-1')).toBe(false)
+    expect(isTargetNotebookUrl('https://notebook.google.com/notebook/nb-10', 'nb-1')).toBe(false)
     expect(isTargetNotebookUrl('https://example.com/notebook/nb-1', 'nb-1')).toBe(false)
   })
 })

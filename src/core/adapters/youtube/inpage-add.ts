@@ -21,7 +21,7 @@ export type InPageAddIntent = 'create' | 'choose'
 export interface InPageAddContext {
   readonly url: string
   /** Display title used only for default notebook naming on create. */
-  readonly videoTitle: string
+  readonly sourceTitle: string
   readonly account: NotebookLmAccountBinding | undefined
   /**
    * Explicit Choose pick. When absent on a choose intent, the plan falls back
@@ -49,7 +49,7 @@ export type InPageAddPlan =
     }
 
 /**
- * Decides the watch-chip Create/Choose pipeline. Capture always happens in
+ * Decides the in-page Create/Choose pipeline. Capture always happens in
  * the executor before create/enqueue; the plan only encodes destination intent.
  */
 export function planInPageAdd(intent: InPageAddIntent, ctx: InPageAddContext): InPageAddPlan {
@@ -59,7 +59,7 @@ export function planInPageAdd(intent: InPageAddIntent, ctx: InPageAddContext): I
     return {
       action: 'create-and-add',
       account: ctx.account,
-      title: defaultNotebookTitle([{ title: ctx.videoTitle }]),
+      title: defaultNotebookTitle([{ title: ctx.sourceTitle }]),
       url: ctx.url,
     }
   }

@@ -7,7 +7,7 @@ import { parseNblmHome, type NblmAccount } from './parse'
 /**
  * Probes NotebookLM's `?authuser=N` homepages in order to enumerate the
  * signed-in Google accounts available to it. Runs in the background service
- * worker (needs the notebooklm.google.com session cookie). Authuser indices
+ * worker (needs the notebook.google.com session cookie). Authuser indices
  * are contiguous, so the first logged-out slot ends the scan.
  */
 export function discoverAccounts(

@@ -15,7 +15,7 @@ const notebooks = [
 function ctx(overrides: Partial<InPageAddContext> = {}): InPageAddContext {
   return {
     url: 'https://www.youtube.com/watch?v=abcdefghijk',
-    videoTitle: 'Never Gonna Give You Up',
+    sourceTitle: 'Never Gonna Give You Up',
     account,
     notebooks,
     ...overrides,
@@ -32,7 +32,7 @@ describe('planInPageAdd', () => {
     })
   })
 
-  it('plans create-and-add with a default title from the video title', () => {
+  it('plans create-and-add with a default title from the source title', () => {
     expect(planInPageAdd('create', ctx())).toEqual({
       action: 'create-and-add',
       account,
