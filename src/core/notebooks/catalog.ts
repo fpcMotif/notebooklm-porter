@@ -212,14 +212,32 @@ function reconcileAmbiguousCreate(active: ActiveCatalog, error: RpcError) {
   })
 }
 
-function locateHintedNotebook(
+/**
+ * Identifies the row this create produced. Prefers a create-ack hinted id when
+ * it names a row absent from the pre-create set. Otherwise, on the final re-list
+ * attempt only, accepts the sole new id when the ack carried no usable hint (or
+ * the hint never appeared). Never matches by title or list position.
+ */
+function locateCreatedNotebook(
   beforeIds: ReadonlySet<string>,
   notebooks: readonly NotebookMeta[],
   acknowledgement: CreateNotebookAck,
+  allowSoleNewFallback: boolean,
 ): NotebookMeta | undefined {
+  const newRows = notebooks.filter((notebook) => !beforeIds.has(notebook.id))
   const hintedId = acknowledgement.hintedId
-  if (hintedId === undefined || beforeIds.has(hintedId)) return undefined
-  return notebooks.find((notebook) => notebook.id === hintedId)
+  if (hintedId !== undefined && !beforeIds.has(hintedId)) {
+    const hinted = newRows.find((notebook) => notebook.id === hintedId)
+    if (hinted !== undefined) return hinted
+    // Hint present but not yet visible — keep waiting through re-lists.
+    if (!allowSoleNewFallback) return undefined
+  }
+  // Hintless sole-new can succeed on any attempt; missing-hint sole-new only
+  // on the final re-list (allowSoleNewFallback).
+  if (newRows.length === 1 && (allowSoleNewFallback || hintedId === undefined)) {
+    return newRows[0]
+  }
+  return undefined
 }
 
 function createUnlocked(binding: NotebookLmAccountBinding, title: string) {
@@ -247,7 +265,12 @@ function createUnlocked(binding: NotebookLmAccountBinding, title: string) {
         return yield* Effect.fail(uncertain)
       }
       notebooks = listed.success
-      const created = locateHintedNotebook(beforeIds, notebooks, createResult.success)
+      const created = locateCreatedNotebook(
+        beforeIds,
+        notebooks,
+        createResult.success,
+        attempt === CREATE_RELIST_RETRIES,
+      )
       if (created !== undefined) {
         const debugLog = yield* DebugLog
         yield* debugLog.log('catalog', 'create', {

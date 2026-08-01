@@ -55,6 +55,7 @@ function settings(overrides: Partial<PorterSettings> = {}): PorterSettings {
     accounts: [{ ...account0 }, { ...account1 }],
     notebookTargets: {},
     stickyRoutes: {},
+    latestNotebooks: {},
     autoExportVault: false,
     ...overrides,
   }
@@ -140,6 +141,112 @@ describe('notebook workspace', () => {
     expect(calls[1]).toEqual({ type: 'porter/list-notebooks', account: binding0 })
     expect(workspace.snapshot().selectedNotebookId).toBe(notebookB.id)
     expect(workspace.snapshot().pending.bootstrap).toBe(false)
+  })
+
+  it('preselects the account-bound latest notebook when sticky and site targets do not apply', async () => {
+    const workspace = makeNotebookWorkspace()
+    // No staged docs → no sticky consensus and no notebookTargets site match.
+    const layer = porterClientTest({
+      'porter/get-settings': () => ({
+        ok: true,
+        settings: settings({
+          latestNotebooks: {
+            [account0.email]: {
+              notebookId: notebookB.id,
+              authuser: 0,
+              email: account0.email,
+              updatedAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        }),
+      }),
+      'porter/list-notebooks': () => ({ ok: true, notebooks: [notebookA, notebookB] }),
+    })
+
+    await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(layer)))
+
+    expect(workspace.snapshot().selectedNotebookId).toBe(notebookB.id)
+  })
+
+  it("does not preselect another account identity's latest notebook", async () => {
+    const workspace = makeNotebookWorkspace()
+    const layer = porterClientTest({
+      'porter/get-settings': () => ({
+        ok: true,
+        settings: settings({
+          latestNotebooks: {
+            [account1.email]: {
+              notebookId: notebookB.id,
+              authuser: 1,
+              email: account1.email,
+              updatedAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        }),
+      }),
+      'porter/list-notebooks': () => ({ ok: true, notebooks: [notebookA, notebookB] }),
+    })
+
+    await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(layer)))
+
+    // Falls through to first listed notebook (resolveNotebookTarget empty-docs path).
+    expect(workspace.snapshot().selectedNotebookId).toBe(notebookA.id)
+  })
+
+  it('does not preselect a latest notebook missing from the catalog', async () => {
+    const workspace = makeNotebookWorkspace()
+    const layer = porterClientTest({
+      'porter/get-settings': () => ({
+        ok: true,
+        settings: settings({
+          latestNotebooks: {
+            [account0.email]: {
+              notebookId: 'deleted-nb',
+              authuser: 0,
+              email: account0.email,
+              updatedAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        }),
+      }),
+      'porter/list-notebooks': () => ({ ok: true, notebooks: [notebookA, notebookB] }),
+    })
+
+    await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(layer)))
+
+    expect(workspace.snapshot().selectedNotebookId).toBe(notebookA.id)
+  })
+
+  it('lets sticky consensus beat latest notebook preselection', async () => {
+    const workspace = makeNotebookWorkspace()
+    workspace.updateDocs([{ site: 'reddit', canonicalUrl: 'https://reddit.com/r/x' }])
+    const layer = porterClientTest({
+      'porter/get-settings': () => ({
+        ok: true,
+        settings: settings({
+          stickyRoutes: {
+            reddit: {
+              notebookId: notebookA.id,
+              authuser: 0,
+              updatedAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+          latestNotebooks: {
+            [account0.email]: {
+              notebookId: notebookB.id,
+              authuser: 0,
+              email: account0.email,
+              updatedAt: '2026-01-02T00:00:00.000Z',
+            },
+          },
+        }),
+      }),
+      'porter/list-notebooks': () => ({ ok: true, notebooks: [notebookA, notebookB] }),
+    })
+
+    await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(layer)))
+
+    expect(workspace.snapshot().selectedNotebookId).toBe(notebookA.id)
   })
 
   it('lets a later bootstrap own settings, docs, catalog, and pending state', async () => {
@@ -1108,6 +1215,36 @@ describe('notebook workspace', () => {
       expect(queue).toEqual(queueAfterEnqueue)
       expect(workspace.snapshot().selectedNotebookId).toBe(notebookB.id)
       expect(workspace.snapshot().newNotebookTitle).toBe('')
+    })
+
+    it('reuses the selected notebook on a second send without creating again', async () => {
+      const workspace = makeNotebookWorkspace()
+      const seeded = porterClientTest({
+        'porter/get-settings': () => ({ ok: true, settings: settings() }),
+        'porter/list-notebooks': () => ({ ok: true, notebooks: [] }),
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(seeded)))
+
+      let createCalls = 0
+      const layer = porterClientTest({
+        'porter/create-notebook': () => {
+          createCalls += 1
+          return { ok: true, notebooks: [notebookB], created: notebookB }
+        },
+        'porter/queue-enqueue': () => ({ ok: true, queue: queueAfterEnqueue }),
+      })
+      await Effect.runPromise(
+        workspace.addDocs(['doc-1'], 'Generated title').pipe(Effect.provide(layer)),
+      )
+      expect(createCalls).toBe(1)
+      expect(workspace.snapshot().selectedNotebookId).toBe(notebookB.id)
+
+      const second = await Effect.runPromise(
+        workspace.addDocs(['doc-2'], 'Generated title').pipe(Effect.provide(layer)),
+      )
+      expect(createCalls).toBe(1)
+      expect(second).toEqual(queueAfterEnqueue)
+      expect(workspace.snapshot().selectedNotebookId).toBe(notebookB.id)
     })
 
     it('prefers an explicit draft title over the generated default when auto-creating', async () => {

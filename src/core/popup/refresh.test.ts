@@ -134,6 +134,9 @@ describe('popup refresh coordinator', () => {
                     nblmAuthuser: 0,
                     accounts: [{ authuser: 0, email: 'fresh@example.com' }],
                     notebookTargets: { reddit: 'fresh-notebook' },
+                    stickyRoutes: {},
+                    latestNotebooks: {},
+                    autoExportVault: false,
                   },
                 })
               case 'porter/list-notebooks':
@@ -180,6 +183,7 @@ describe('popup refresh coordinator', () => {
         accounts: [{ authuser: 0, email: 'stale@example.com' }],
         notebookTargets: { reddit: 'stale-notebook' },
         stickyRoutes: {},
+        latestNotebooks: {},
         autoExportVault: false,
       },
     })

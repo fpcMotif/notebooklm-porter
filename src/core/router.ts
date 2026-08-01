@@ -31,7 +31,7 @@ import {
   refreshNotebookCatalog,
 } from './notebooks/catalog'
 import { recordRoute, stickyRouteKey } from './routing/sticky'
-import { getSettings, notebookTargetPatch, updateSettings } from './settings'
+import { getSettings, notebookTargetPatch, recordLatestNotebook, updateSettings } from './settings'
 import { QUEUE_ALARM, enqueueUnits, queueSnapshot, retryJob } from './queue/queue'
 import { loadQueue, saveQueue } from './queue/store'
 import { deleteDoc, listDocs, storeCapturedDoc } from './store'
@@ -79,7 +79,8 @@ export const MESSAGE_DOMAINS: { [K in PorterMessage['type']]: readonly StorageDo
   // Writes the notebooks-cache (a read-modify-write on its own Kv key), but
   // the cache is browse-only, so a lost cache update is harmless — runs unserialized.
   'porter/list-notebooks': [],
-  'porter/create-notebook': [],
+  // Writes latestNotebooks into settings after a confirmed create.
+  'porter/create-notebook': ['settings'],
   'porter/nblm-scan-console': [],
   'porter/nblm-dedupe': [],
   'porter/nblm-retry-source': [],
@@ -243,6 +244,12 @@ const handlers: Handlers = {
               target.notebookId,
             ),
             stickyRoutes,
+            latestNotebooks: recordLatestNotebook(settings.latestNotebooks, {
+              notebookId: target.notebookId,
+              authuser: target.authuser,
+              email: target.accountEmail,
+              updatedAt: now,
+            }),
           })
         }
       }
@@ -314,6 +321,17 @@ const handlers: Handlers = {
   'porter/create-notebook': (msg) =>
     Effect.gen(function* () {
       const result = yield* createCatalogNotebook(msg.account, msg.title)
+      // Create-only success still updates latest so the next popup open on
+      // this account preselects the new notebook even before a send lands.
+      const settings = yield* getSettings()
+      yield* updateSettings({
+        latestNotebooks: recordLatestNotebook(settings.latestNotebooks, {
+          notebookId: result.created.id,
+          authuser: msg.account.authuser,
+          email: msg.account.accountEmail,
+          updatedAt: new Date().toISOString(),
+        }),
+      })
       return { ok: true as const, ...result }
     }),
   'porter/nblm-scan-console': (msg) =>

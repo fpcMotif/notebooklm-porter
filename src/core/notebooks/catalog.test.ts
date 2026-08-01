@@ -411,9 +411,11 @@ describe('Notebook catalog', () => {
         responses: {
           [LIST_URL]: [
             notebookListResponse([]),
-            notebookListResponse([{ id: 'external', title: 'Same title' }]),
-            notebookListResponse([{ id: 'external', title: 'Same title' }]),
-            notebookListResponse([{ id: 'external', title: 'Same title' }]),
+            // Zero new ids each re-list — concurrent external activity never
+            // appears, so causality stays unprovable.
+            notebookListResponse([]),
+            notebookListResponse([]),
+            notebookListResponse([]),
           ],
           [CREATE_URL]: rpcResponse(RPC_IDS.createNotebook, null),
         },
@@ -436,6 +438,139 @@ describe('Notebook catalog', () => {
       })
       assert.isUndefined(catalogEntry(logs, 'create'))
     }),
+  )
+
+  it.effect('accepts a hintless acknowledgement when exactly one new id appears', () =>
+    Effect.gen(function* () {
+      const requests: RecordedHttpRequest[] = []
+      const logs: DebugEntry[] = []
+      const { layer } = catalogLayer({
+        requests,
+        logs,
+        responses: {
+          [LIST_URL]: [
+            notebookListResponse([{ id: 'old', title: 'Old' }]),
+            notebookListResponse([
+              { id: 'old', title: 'Old' },
+              { id: 'sole-new', title: 'Created title' },
+            ]),
+          ],
+          [CREATE_URL]: rpcResponse(RPC_IDS.createNotebook, null),
+        },
+      })
+
+      const result = yield* createCatalogNotebook(ACCOUNT, 'Created title').pipe(
+        Effect.provide(layer),
+      )
+
+      assert.deepStrictEqual(result.created, { id: 'sole-new', title: 'Created title' })
+      assert.strictEqual(requests.filter((request) => request.url === CREATE_URL).length, 1)
+      assert.strictEqual(requests.filter((request) => request.url === LIST_URL).length, 2)
+      assert.deepStrictEqual(catalogEntry(logs, 'create')?.data, {
+        authuser: 0,
+        notebookId: 'sole-new',
+      })
+      assert.isUndefined(catalogEntry(logs, 'create-uncertain'))
+    }),
+  )
+
+  it.effect('keeps a hintless multi-new-id list uncertain and never matches by title', () =>
+    Effect.gen(function* () {
+      const requests: RecordedHttpRequest[] = []
+      const logs: DebugEntry[] = []
+      const { layer } = catalogLayer({
+        requests,
+        logs,
+        responses: {
+          [LIST_URL]: [
+            notebookListResponse([{ id: 'old', title: 'Old' }]),
+            notebookListResponse([
+              { id: 'old', title: 'Old' },
+              { id: 'a', title: 'Created title' },
+              { id: 'b', title: 'Other' },
+            ]),
+            notebookListResponse([
+              { id: 'old', title: 'Old' },
+              { id: 'a', title: 'Created title' },
+              { id: 'b', title: 'Other' },
+            ]),
+            notebookListResponse([
+              { id: 'old', title: 'Old' },
+              { id: 'a', title: 'Created title' },
+              { id: 'b', title: 'Other' },
+            ]),
+          ],
+          [CREATE_URL]: rpcResponse(RPC_IDS.createNotebook, null),
+        },
+      })
+      const fiber = yield* createCatalogNotebook(ACCOUNT, 'Created title').pipe(
+        Effect.provide(layer),
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust('800 millis')
+      const result = yield* Effect.result(Fiber.join(fiber))
+
+      assert.isTrue(Result.isFailure(result))
+      if (Result.isFailure(result)) assert.instanceOf(result.failure, NotebookCreationUncertain)
+      assert.strictEqual(requests.filter((request) => request.url === CREATE_URL).length, 1)
+      assert.deepStrictEqual(catalogEntry(logs, 'create-uncertain')?.data, {
+        authuser: 0,
+        stage: 'created-notebook',
+        reason: 'missing-id',
+      })
+      assert.isUndefined(catalogEntry(logs, 'create'))
+    }),
+  )
+
+  it.effect(
+    'waits for a missing create-ack hint through re-lists, then accepts the sole new id',
+    () =>
+      Effect.gen(function* () {
+        const requests: RecordedHttpRequest[] = []
+        const logs: DebugEntry[] = []
+        const { layer } = catalogLayer({
+          requests,
+          logs,
+          responses: {
+            [LIST_URL]: [
+              notebookListResponse([{ id: 'old', title: 'Old' }]),
+              // Hint "ghost" never appears; only one real new row shows each time.
+              notebookListResponse([
+                { id: 'old', title: 'Old' },
+                { id: 'sole-new', title: 'Created title' },
+              ]),
+              notebookListResponse([
+                { id: 'old', title: 'Old' },
+                { id: 'sole-new', title: 'Created title' },
+              ]),
+              notebookListResponse([
+                { id: 'old', title: 'Old' },
+                { id: 'sole-new', title: 'Created title' },
+              ]),
+            ],
+            [CREATE_URL]: rpcResponse(RPC_IDS.createNotebook, [
+              'Created title',
+              null,
+              'ghost-hint',
+            ]),
+          },
+        })
+        const fiber = yield* createCatalogNotebook(ACCOUNT, 'Created title').pipe(
+          Effect.provide(layer),
+          Effect.forkChild,
+        )
+        yield* TestClock.adjust('800 millis')
+        const result = yield* Fiber.join(fiber)
+
+        assert.deepStrictEqual(result.created, { id: 'sole-new', title: 'Created title' })
+        assert.strictEqual(requests.filter((request) => request.url === CREATE_URL).length, 1)
+        // Pre-list + three post-create lists (hint missing until final fallback).
+        assert.strictEqual(requests.filter((request) => request.url === LIST_URL).length, 4)
+        assert.deepStrictEqual(catalogEntry(logs, 'create')?.data, {
+          authuser: 0,
+          notebookId: 'sole-new',
+        })
+      }),
   )
 
   it.effect('re-lists once after an ambiguous create failure without replaying create', () =>

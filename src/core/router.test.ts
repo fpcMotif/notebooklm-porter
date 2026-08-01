@@ -356,7 +356,60 @@ describe('handlePorterMessage', () => {
             ],
             created: { id: 'nb-2', title: 'New Notebook' },
           })
+          const settingsReply = yield* handlePorterMessage({ type: 'porter/get-settings' }).pipe(
+            Effect.provide(layer),
+          )
+          assert.isTrue(settingsReply.ok)
+          if (!settingsReply.ok || !('settings' in settingsReply)) return
+          const latest = settingsReply.settings.latestNotebooks[ACCOUNT.accountEmail.toLowerCase()]
+          assert.deepStrictEqual(
+            latest === undefined
+              ? undefined
+              : {
+                  notebookId: latest.notebookId,
+                  authuser: latest.authuser,
+                  email: latest.email,
+                },
+            {
+              notebookId: 'nb-2',
+              authuser: ACCOUNT.authuser,
+              email: ACCOUNT.accountEmail,
+            },
+          )
         }),
+    )
+
+    it.effect('accepts a hintless create when the re-list shows exactly one new id', () =>
+      Effect.gen(function* () {
+        const layer = testLayer({
+          http: {
+            [homeUrl(0)]: TARGET_SESSION_HTML,
+            [createUrl]: rpcResponse(RPC_IDS.createNotebook, null),
+            [listUrl]: [
+              rpcResponse(RPC_IDS.listNotebooks, [[['nb-1', null, 'nb-1']]]),
+              rpcResponse(RPC_IDS.listNotebooks, [
+                [
+                  ['nb-1', null, 'nb-1'],
+                  ['Created', null, 'nb-sole'],
+                ],
+              ]),
+            ],
+          },
+        })
+        const reply = yield* handlePorterMessage({
+          type: 'porter/create-notebook',
+          account: ACCOUNT,
+          title: 'Created',
+        }).pipe(Effect.provide(layer))
+        assert.deepStrictEqual(reply, {
+          ok: true,
+          notebooks: [
+            { id: 'nb-1', title: 'nb-1' },
+            { id: 'nb-sole', title: 'Created' },
+          ],
+          created: { id: 'nb-sole', title: 'Created' },
+        })
+      }),
     )
   })
 

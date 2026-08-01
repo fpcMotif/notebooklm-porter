@@ -12,7 +12,12 @@ import { PorterClient, type PorterClientShape } from '../messaging'
 import type { SiteId } from '../model/types'
 import type { QueueSnapshot } from '../queue/queue'
 import { preferredRouteForDocs } from '../routing/sticky'
-import { DEFAULT_SETTINGS, resolveNotebookTarget, type PorterSettings } from '../settings'
+import {
+  DEFAULT_SETTINGS,
+  preferredLatestNotebookId,
+  resolveNotebookTarget,
+  type PorterSettings,
+} from '../settings'
 import type { NotebookMeta } from './model'
 
 export interface NotebookWorkspacePending {
@@ -114,11 +119,16 @@ interface SourceConsoleGeneration {
 }
 
 function copySettings(settings: PorterSettings): DeepReadonly<PorterSettings> {
+  const latestNotebooks: PorterSettings['latestNotebooks'] = {}
+  for (const [email, entry] of Object.entries(settings.latestNotebooks ?? {})) {
+    latestNotebooks[email] = { ...entry }
+  }
   return {
     ...settings,
     accounts: settings.accounts.map((account) => ({ ...account })),
     notebookTargets: { ...settings.notebookTargets },
     stickyRoutes: { ...settings.stickyRoutes },
+    latestNotebooks,
   }
 }
 
@@ -128,6 +138,7 @@ function initialSettings(): DeepReadonly<PorterSettings> {
     accounts: [],
     notebookTargets: {},
     stickyRoutes: {},
+    latestNotebooks: {},
   })
 }
 
@@ -400,8 +411,9 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
    * Selection for a freshly listed catalog. An explicit choice (a valid
    * current selection or a just-created notebook) always wins; otherwise the
    * staged docs' sticky route (§routing/sticky) preselects, as long as the
-   * user hasn't overridden it and it lives on the active account; only then
-   * does the account-blind `notebookTargets` fallback apply.
+   * user hasn't overridden it and it lives on the active account; then the
+   * account-bound latest notebook; only then the account-blind
+   * `notebookTargets` fallback.
    */
   function resolveListSelection(notebooks: readonly { id: string }[], preferredId: string): string {
     if (notebooks.some((notebook) => notebook.id === preferredId)) return preferredId
@@ -413,6 +425,15 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
         notebooks.some((notebook) => notebook.id === preferred.notebookId)
       ) {
         return preferred.notebookId
+      }
+      const binding = accountBindingFor(state.settings)
+      if (binding !== undefined) {
+        const latestId = preferredLatestNotebookId(
+          state.settings.latestNotebooks,
+          { authuser: binding.authuser, email: binding.accountEmail },
+          notebooks,
+        )
+        if (latestId !== undefined) return latestId
       }
     }
     return resolveNotebookTarget(notebooks, docs, state.settings.notebookTargets, preferredId)

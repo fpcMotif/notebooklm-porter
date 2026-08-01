@@ -13,6 +13,22 @@ const KEY = 'porter/settings'
 export type NotebookTargets = Partial<Record<SiteId, string>>
 
 /**
+ * The most recently created or successfully targeted notebook for one
+ * NotebookLM account identity (keyed by observed email). Authuser is the
+ * slot at record time; selection still validates the id against the active
+ * catalog so a reassigned slot cannot leak another identity's notebook.
+ */
+export interface LatestNotebook {
+  readonly notebookId: string
+  readonly authuser: number
+  readonly email: string
+  readonly updatedAt: string
+}
+
+/** email → latest notebook for that NotebookLM account identity. */
+export type LatestNotebookMap = Record<string, LatestNotebook>
+
+/**
  * Cross-cutting extension settings: discovered NotebookLM Google accounts
  * to target for ingest.
  */
@@ -28,6 +44,11 @@ export interface PorterSettings {
    * hostname — see `src/core/routing/sticky.ts`.
    */
   stickyRoutes: StickyRouteMap
+  /**
+   * Per-account latest notebook (create or successful send). Background-only
+   * write; not accepted from popup settings patches.
+   */
+  latestNotebooks: LatestNotebookMap
   /** When true, every freshly captured doc is immediately exported into the local Obsidian vault folder tree, not just on explicit request. */
   autoExportVault: boolean
   /** Google OAuth Client ID (Chrome Extension type) for Drive backup. */
@@ -47,7 +68,51 @@ export const DEFAULT_SETTINGS: PorterSettings = {
   accounts: [],
   notebookTargets: {},
   stickyRoutes: emptyStickyRoutes(),
+  latestNotebooks: {},
   autoExportVault: false,
+}
+
+export function emptyLatestNotebooks(): LatestNotebookMap {
+  return {}
+}
+
+/** Records (or overwrites) the latest notebook for one account email identity. */
+export function recordLatestNotebook(
+  map: LatestNotebookMap,
+  entry: LatestNotebook,
+): LatestNotebookMap {
+  const email = entry.email.trim().toLowerCase()
+  if (email === '' || entry.notebookId.trim() === '') return map
+  return {
+    ...map,
+    [email]: {
+      notebookId: entry.notebookId,
+      authuser: entry.authuser,
+      email: entry.email.trim(),
+      updatedAt: entry.updatedAt,
+    },
+  }
+}
+
+/**
+ * The latest notebook id for this account identity when it still belongs to
+ * the freshly listed catalog. Email is the durable key; authuser must match
+ * the active slot so a reassigned positional account cannot claim another
+ * identity's memory even if emails were somehow confused in storage.
+ */
+export function preferredLatestNotebookId(
+  map: LatestNotebookMap | undefined,
+  account: { readonly authuser: number; readonly email: string },
+  notebooks: readonly { id: string }[],
+): string | undefined {
+  if (map === undefined) return undefined
+  const email = account.email.trim().toLowerCase()
+  if (email === '') return undefined
+  const latest = map[email]
+  if (latest === undefined) return undefined
+  if (latest.authuser !== account.authuser) return undefined
+  if (!notebooks.some((notebook) => notebook.id === latest.notebookId)) return undefined
+  return latest.notebookId
 }
 
 const SETTING_KEYS = new Set<keyof PorterSettings>([
@@ -146,12 +211,47 @@ function decodeStickyRoutes(value: unknown): StickyRouteMap {
   return routes
 }
 
+function decodeLatestNotebook(value: unknown): LatestNotebook | undefined {
+  if (!isRecord(value)) return undefined
+  const authuser = decodeAuthuser(value.authuser)
+  if (
+    authuser === undefined ||
+    typeof value.notebookId !== 'string' ||
+    !value.notebookId.trim() ||
+    typeof value.email !== 'string' ||
+    !value.email.trim() ||
+    typeof value.updatedAt !== 'string' ||
+    !value.updatedAt.trim()
+  ) {
+    return undefined
+  }
+  return {
+    notebookId: value.notebookId,
+    authuser,
+    email: value.email,
+    updatedAt: value.updatedAt,
+  }
+}
+
+function decodeLatestNotebooks(value: unknown): LatestNotebookMap {
+  if (!isRecord(value)) return emptyLatestNotebooks()
+  const map: LatestNotebookMap = {}
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== 'string') continue
+    const entry = decodeLatestNotebook(value[key])
+    if (entry === undefined) continue
+    map[key.trim().toLowerCase()] = entry
+  }
+  return map
+}
+
 function emptySettings(): PorterSettings {
   return {
     nblmAuthuser: 0,
     accounts: [],
     notebookTargets: {},
     stickyRoutes: emptyStickyRoutes(),
+    latestNotebooks: emptyLatestNotebooks(),
     autoExportVault: false,
   }
 }
@@ -213,6 +313,9 @@ export function decodeStoredSettings(value: unknown): PorterSettings {
   const stickyRoutes = decodeStickyRoutes(
     Object.hasOwn(value, 'stickyRoutes') ? value.stickyRoutes : undefined,
   )
+  const latestNotebooks = decodeLatestNotebooks(
+    Object.hasOwn(value, 'latestNotebooks') ? value.latestNotebooks : undefined,
+  )
   const autoExportVault =
     Object.hasOwn(value, 'autoExportVault') && typeof value.autoExportVault === 'boolean'
       ? value.autoExportVault
@@ -222,6 +325,7 @@ export function decodeStoredSettings(value: unknown): PorterSettings {
     accounts,
     notebookTargets,
     stickyRoutes,
+    latestNotebooks,
     autoExportVault,
     ...(Object.hasOwn(value, 'driveClientId') && typeof value.driveClientId === 'string'
       ? { driveClientId: value.driveClientId }

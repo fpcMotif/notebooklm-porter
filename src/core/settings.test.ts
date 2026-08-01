@@ -8,6 +8,8 @@ import {
   decodeStoredSettings,
   getSettings,
   notebookTargetPatch,
+  preferredLatestNotebookId,
+  recordLatestNotebook,
   resolveNotebookTarget,
   sanitizeConvexUrl,
   updateSettings,
@@ -57,6 +59,15 @@ describe('settings', () => {
         youtube: { notebookId: 'nb-yt', authuser: -1, updatedAt: '2026-01-01T00:00:00.000Z' },
         hackernews: { notebookId: 'nb-hn', authuser: 0 },
       },
+      latestNotebooks: {
+        'One@example.com': {
+          notebookId: 'nb-latest',
+          authuser: 1,
+          email: 'one@example.com',
+          updatedAt: '2026-01-02T00:00:00.000Z',
+        },
+        bad: { notebookId: '', authuser: 0, email: 'x@example.com', updatedAt: 't' },
+      },
       driveClientId: 42,
       unknown: true,
     })
@@ -71,8 +82,50 @@ describe('settings', () => {
       stickyRoutes: {
         'example.com': { notebookId: 'nb-web', authuser: 2, updatedAt: '2026-01-01T00:00:00.000Z' },
       },
+      latestNotebooks: {
+        'one@example.com': {
+          notebookId: 'nb-latest',
+          authuser: 1,
+          email: 'one@example.com',
+          updatedAt: '2026-01-02T00:00:00.000Z',
+        },
+      },
       autoExportVault: false,
     })
+  })
+
+  it('records and resolves latest notebooks per account email without cross-account leak', () => {
+    const recorded = recordLatestNotebook(
+      {},
+      {
+        notebookId: 'nb-a',
+        authuser: 0,
+        email: 'A@example.com',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    )
+    assert.deepStrictEqual(recorded['a@example.com'], {
+      notebookId: 'nb-a',
+      authuser: 0,
+      email: 'A@example.com',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+    const notebooks = [{ id: 'nb-a' }, { id: 'nb-b' }]
+    assert.strictEqual(
+      preferredLatestNotebookId(recorded, { authuser: 0, email: 'a@example.com' }, notebooks),
+      'nb-a',
+    )
+    assert.isUndefined(
+      preferredLatestNotebookId(recorded, { authuser: 1, email: 'a@example.com' }, notebooks),
+    )
+    assert.isUndefined(
+      preferredLatestNotebookId(recorded, { authuser: 0, email: 'b@example.com' }, notebooks),
+    )
+    assert.isUndefined(
+      preferredLatestNotebookId(recorded, { authuser: 0, email: 'a@example.com' }, [
+        { id: 'nb-b' },
+      ]),
+    )
   })
 
   it('creates fresh default collections and rejects inherited patches', () => {
