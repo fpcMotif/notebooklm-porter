@@ -2,7 +2,7 @@ import type { NotebookMeta } from '../core/notebooks/model'
 import type { NotebookWorkspacePending, SourceConsoleSnapshot } from '../core/notebooks/workspace'
 import { ChevronRightIcon } from './icons'
 
-interface ConsolePanelProps {
+export interface ConsolePanelProps {
   hasAccounts: boolean
   notebooks: readonly NotebookMeta[]
   selectedNotebookId: string

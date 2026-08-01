@@ -985,4 +985,288 @@ describe('notebook workspace', () => {
     expect(workspace.snapshot().selectedNotebookId).toBe('')
     expect(workspace.snapshot().newNotebookTitle).toBe('Blocked')
   })
+
+  describe('addDocs', () => {
+    const queueAfterEnqueue = {
+      jobs: [
+        {
+          id: 'job-1',
+          docIds: ['doc-1'],
+          unitId: 'unit-1',
+          status: 'queued' as const,
+          attempts: 0,
+        },
+      ],
+    }
+
+    it('enqueues directly into the already-selected notebook, no create call', async () => {
+      const workspace = makeNotebookWorkspace()
+      workspace.updateDocs([{ site: 'reddit' }])
+      const seeded = porterClientTest({
+        'porter/get-settings': () => ({
+          ok: true,
+          settings: settings({ notebookTargets: { reddit: notebookA.id } }),
+        }),
+        'porter/list-notebooks': () => ({ ok: true, notebooks: [notebookA] }),
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(seeded)))
+      expect(workspace.snapshot().selectedNotebookId).toBe(notebookA.id)
+
+      const calls: PorterMessage[] = []
+      const layer = porterClientTest({
+        'porter/queue-enqueue': (msg) => {
+          calls.push(msg)
+          return { ok: true, queue: queueAfterEnqueue }
+        },
+      })
+      const queue = await Effect.runPromise(
+        workspace.addDocs(['doc-1'], 'Unused default').pipe(Effect.provide(layer)),
+      )
+
+      expect(calls).toEqual([{ type: 'porter/queue-enqueue', docIds: ['doc-1'], target: targetA }])
+      expect(queue).toEqual(queueAfterEnqueue)
+      expect(workspace.snapshot().pending.send).toBe(false)
+    })
+
+    it('does nothing when there are no staged docs to send', async () => {
+      const workspace = makeNotebookWorkspace()
+      const seeded = porterClientTest({
+        'porter/get-settings': () => ({ ok: true, settings: settings() }),
+        'porter/list-notebooks': () => ({ ok: true, notebooks: [notebookA] }),
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(seeded)))
+      const calls: PorterMessage[] = []
+      const layer = dynamicClient((msg) => {
+        calls.push(msg)
+        return unexpected(msg)
+      })
+
+      const queue = await Effect.runPromise(
+        workspace.addDocs([], 'Default').pipe(Effect.provide(layer)),
+      )
+
+      expect(calls).toEqual([])
+      expect(queue).toBeUndefined()
+    })
+
+    it('does not send without an active account binding', async () => {
+      const workspace = makeNotebookWorkspace()
+      const calls: PorterMessage[] = []
+      const layer = porterClientTest({
+        'porter/get-settings': () => ({ ok: true, settings: settings({ accounts: [] }) }),
+        'porter/create-notebook': (msg) => {
+          calls.push(msg)
+          return { ok: true, notebooks: [notebookA], created: notebookA }
+        },
+        'porter/queue-enqueue': (msg) => {
+          calls.push(msg)
+          return { ok: true, queue: queueAfterEnqueue }
+        },
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(layer)))
+
+      const queue = await Effect.runPromise(
+        workspace.addDocs(['doc-1'], 'Default').pipe(Effect.provide(layer)),
+      )
+
+      expect(calls).toEqual([])
+      expect(queue).toBeUndefined()
+    })
+
+    it('auto-creates from the generated default title when nothing is selected, then enqueues into it', async () => {
+      const workspace = makeNotebookWorkspace()
+      const seeded = porterClientTest({
+        'porter/get-settings': () => ({ ok: true, settings: settings() }),
+        'porter/list-notebooks': () => ({ ok: true, notebooks: [] }),
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(seeded)))
+      expect(workspace.snapshot().selectedNotebookId).toBe('')
+
+      const calls: PorterMessage[] = []
+      const layer = porterClientTest({
+        'porter/create-notebook': (msg) => {
+          calls.push(msg)
+          return { ok: true, notebooks: [notebookB], created: notebookB }
+        },
+        'porter/queue-enqueue': (msg) => {
+          calls.push(msg)
+          return { ok: true, queue: queueAfterEnqueue }
+        },
+      })
+      const queue = await Effect.runPromise(
+        workspace.addDocs(['doc-1'], 'Generated title').pipe(Effect.provide(layer)),
+      )
+
+      expect(calls).toEqual([
+        { type: 'porter/create-notebook', account: binding0, title: 'Generated title' },
+        {
+          type: 'porter/queue-enqueue',
+          docIds: ['doc-1'],
+          target: { ...binding0, notebookId: notebookB.id },
+        },
+      ])
+      expect(queue).toEqual(queueAfterEnqueue)
+      expect(workspace.snapshot().selectedNotebookId).toBe(notebookB.id)
+      expect(workspace.snapshot().newNotebookTitle).toBe('')
+    })
+
+    it('prefers an explicit draft title over the generated default when auto-creating', async () => {
+      const workspace = makeNotebookWorkspace()
+      const seeded = porterClientTest({
+        'porter/get-settings': () => ({ ok: true, settings: settings() }),
+        'porter/list-notebooks': () => ({ ok: true, notebooks: [] }),
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(seeded)))
+      workspace.editNewNotebookTitle('  My chosen title  ')
+
+      const calls: PorterMessage[] = []
+      const layer = porterClientTest({
+        'porter/create-notebook': (msg) => {
+          calls.push(msg)
+          return { ok: true, notebooks: [notebookB], created: notebookB }
+        },
+        'porter/queue-enqueue': () => ({ ok: true, queue: queueAfterEnqueue }),
+      })
+      await Effect.runPromise(
+        workspace.addDocs(['doc-1'], 'Generated title').pipe(Effect.provide(layer)),
+      )
+
+      expect(calls[0]).toEqual({
+        type: 'porter/create-notebook',
+        account: binding0,
+        title: 'My chosen title',
+      })
+      expect(workspace.snapshot().newNotebookTitle).toBe('')
+    })
+
+    it('preserves the draft and surfaces the error when auto-create fails', async () => {
+      const workspace = makeNotebookWorkspace()
+      const seeded = porterClientTest({
+        'porter/get-settings': () => ({ ok: true, settings: settings() }),
+        'porter/list-notebooks': () => ({ ok: true, notebooks: [] }),
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(seeded)))
+      let enqueueCalled = false
+      const layer = porterClientTest({
+        'porter/create-notebook': () => ({ ok: false, error: 'create failed' }),
+        'porter/queue-enqueue': () => {
+          enqueueCalled = true
+          return { ok: true, queue: queueAfterEnqueue }
+        },
+      })
+
+      const queue = await Effect.runPromise(
+        workspace.addDocs(['doc-1'], 'Generated title').pipe(Effect.provide(layer)),
+      )
+
+      expect(enqueueCalled).toBe(false)
+      expect(queue).toBeUndefined()
+      expect(workspace.snapshot().error).toBe('create failed')
+      expect(workspace.snapshot().selectedNotebookId).toBe('')
+      expect(workspace.snapshot().pending.send).toBe(false)
+    })
+
+    it('surfaces the error but keeps the newly created notebook selected when enqueue fails', async () => {
+      const workspace = makeNotebookWorkspace()
+      const seeded = porterClientTest({
+        'porter/get-settings': () => ({ ok: true, settings: settings() }),
+        'porter/list-notebooks': () => ({ ok: true, notebooks: [] }),
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(seeded)))
+      const layer = porterClientTest({
+        'porter/create-notebook': () => ({ ok: true, notebooks: [notebookB], created: notebookB }),
+        'porter/queue-enqueue': () => ({ ok: false, error: 'enqueue failed' }),
+      })
+
+      const queue = await Effect.runPromise(
+        workspace.addDocs(['doc-1'], 'Generated title').pipe(Effect.provide(layer)),
+      )
+
+      expect(queue).toBeUndefined()
+      expect(workspace.snapshot().error).toBe('enqueue failed')
+      expect(workspace.snapshot().selectedNotebookId).toBe(notebookB.id)
+      expect(workspace.snapshot().pending.send).toBe(false)
+    })
+
+    it('keeps a dispatched send exclusive until its server result lands', async () => {
+      const workspace = makeNotebookWorkspace()
+      const seeded = porterClientTest({
+        'porter/get-settings': () => ({ ok: true, settings: settings() }),
+        'porter/list-notebooks': () => ({ ok: true, notebooks: [] }),
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(seeded)))
+      const created = deferred<{ notebooks: NotebookMeta[]; created: NotebookMeta }>()
+      const createStarted = deferred<void>()
+      const sendLayer = dynamicClient((msg) => {
+        if (msg.type !== 'porter/create-notebook') return unexpected(msg)
+        createStarted.resolve()
+        return Effect.promise(() => created.promise)
+      })
+      const sending = Effect.runPromise(
+        workspace.addDocs(['doc-1'], 'Generated title').pipe(Effect.provide(sendLayer)),
+      )
+      await createStarted.promise
+
+      const conflictingCalls: PorterMessage[] = []
+      const conflictingLayer = dynamicClient((msg) => {
+        conflictingCalls.push(msg)
+        return unexpected(msg)
+      })
+      await Effect.runPromise(workspace.switchAccount(1).pipe(Effect.provide(conflictingLayer)))
+      await Effect.runPromise(workspace.refreshNotebooks().pipe(Effect.provide(conflictingLayer)))
+      await Effect.runPromise(workspace.createNotebook().pipe(Effect.provide(conflictingLayer)))
+      const secondSend = await Effect.runPromise(
+        workspace.addDocs(['doc-2'], 'Generated title').pipe(Effect.provide(conflictingLayer)),
+      )
+      workspace.selectNotebook(notebookA.id)
+
+      expect(conflictingCalls).toEqual([])
+      expect(secondSend).toBeUndefined()
+      expect(workspace.snapshot().selectedNotebookId).toBe('')
+      expect(workspace.snapshot().pending.send).toBe(true)
+
+      created.resolve({ notebooks: [notebookB], created: notebookB })
+      await sending
+
+      // The create half of the dispatched send landed even though this fake
+      // layer has no queue-enqueue handler for the follow-up request.
+      expect(workspace.snapshot().selectedNotebookId).toBe(notebookB.id)
+      expect(workspace.snapshot().pending.send).toBe(false)
+    })
+
+    it('rejects a send while Source Console work is pending', async () => {
+      const workspace = makeNotebookWorkspace()
+      const seeded = porterClientTest({
+        'porter/get-settings': () => ({ ok: true, settings: settings() }),
+        'porter/list-notebooks': () => ({ ok: true, notebooks: [notebookA] }),
+      })
+      await Effect.runPromise(workspace.bootstrap().pipe(Effect.provide(seeded)))
+      const scan = deferred<{ scan: ConsoleScan }>()
+      const scanStarted = deferred<void>()
+      const scanLayer = dynamicClient((msg) => {
+        if (msg.type !== 'porter/nblm-scan-console') return unexpected(msg)
+        scanStarted.resolve()
+        return Effect.promise(() => scan.promise)
+      })
+      const scanning = Effect.runPromise(
+        workspace.scanSourceConsole().pipe(Effect.provide(scanLayer)),
+      )
+      await scanStarted.promise
+
+      const calls: PorterMessage[] = []
+      const layer = dynamicClient((msg) => {
+        calls.push(msg)
+        return unexpected(msg)
+      })
+      const queue = await Effect.runPromise(
+        workspace.addDocs(['doc-1'], 'Generated title').pipe(Effect.provide(layer)),
+      )
+
+      expect(calls).toEqual([])
+      expect(queue).toBeUndefined()
+
+      scan.resolve({ scan: cleanScan })
+      await scanning
+    })
+  })
 })

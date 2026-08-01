@@ -10,6 +10,7 @@ import type { IpcError } from '../fx/errors'
 import type { ConsoleScan } from '../ingest/sources/console'
 import { PorterClient, type PorterClientShape } from '../messaging'
 import type { SiteId } from '../model/types'
+import type { QueueSnapshot } from '../queue/queue'
 import { preferredRouteForDocs } from '../routing/sticky'
 import { DEFAULT_SETTINGS, resolveNotebookTarget, type PorterSettings } from '../settings'
 import type { NotebookMeta } from './model'
@@ -20,6 +21,7 @@ export interface NotebookWorkspacePending {
   readonly discover: boolean
   readonly switchAccount: boolean
   readonly create: boolean
+  readonly send: boolean
   readonly driveUpdate: boolean
 }
 
@@ -69,6 +71,20 @@ export interface NotebookWorkspace {
   readonly discoverAccounts: () => Effect.Effect<void, never, PorterClient>
   readonly switchAccount: (authuser: number) => Effect.Effect<void, never, PorterClient>
   readonly createNotebook: () => Effect.Effect<void, never, PorterClient>
+  /**
+   * Sends staged docs to the selected notebook, or — when nothing is
+   * selected — creates one first (the draft title if non-blank, else
+   * `defaultTitle`) and sends into that. Unlike the other operations this
+   * returns a value: the resulting queue snapshot, so the caller can hand it
+   * to the popup's own queue projection the same way a direct enqueue does
+   * today. `undefined` covers both "nothing to do" and "failed" — the
+   * failure reason lands in the snapshot's `error` field like every other
+   * operation.
+   */
+  readonly addDocs: (
+    docIds: readonly string[],
+    defaultTitle: string,
+  ) => Effect.Effect<QueueSnapshot | undefined, never, PorterClient>
   readonly updateDriveClientId: (driveClientId: string) => Effect.Effect<void, never, PorterClient>
   readonly updateAutoExportVault: (
     autoExportVault: boolean,
@@ -80,7 +96,7 @@ export interface NotebookWorkspace {
 }
 
 type AccountOperation = 'bootstrap' | 'discover' | 'switchAccount'
-type NotebookOperation = 'refresh' | 'create'
+type NotebookOperation = 'refresh' | 'create' | 'send'
 
 interface AccountGeneration {
   readonly account: number
@@ -122,6 +138,7 @@ function initialPending(): NotebookWorkspacePending {
     discover: false,
     switchAccount: false,
     create: false,
+    send: false,
     driveUpdate: false,
   }
 }
@@ -266,7 +283,9 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
   }
 
   function beginAccount(operation: AccountOperation): AccountGeneration | undefined {
-    if (state.pending.create || activeSourceConsole !== undefined) return undefined
+    if (state.pending.create || state.pending.send || activeSourceConsole !== undefined) {
+      return undefined
+    }
     accountGeneration += 1
     if (operation === 'bootstrap') {
       bootstrapGeneration += 1
@@ -311,7 +330,10 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
       accountOperationPending() ||
       activeSourceConsole !== undefined ||
       state.pending.create ||
-      (operation === 'create' && state.pending.refresh)
+      state.pending.send ||
+      // A dispatched create/send is exclusive, so a refresh in flight only
+      // blocks the operations that might themselves create a notebook.
+      ((operation === 'create' || operation === 'send') && state.pending.refresh)
     ) {
       return undefined
     }
@@ -411,6 +433,37 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
     patch({ error: reason })
   }
 
+  /**
+   * The create-and-select half shared by `createNotebook` and `addDocs`:
+   * dispatch `porter/create-notebook`, apply the returned catalog, select the
+   * new row, and clear the draft unless a newer edit has already replaced it.
+   * Resolves to the created notebook's target, or `undefined` on a stale or
+   * failed reply (the failure already lands in `state.error`).
+   */
+  function dispatchCreate(
+    generation: NotebookGeneration,
+    title: string,
+    submittedDraftGeneration: number,
+  ): Effect.Effect<NotebookTarget | undefined, never, PorterClient> {
+    return Effect.gen(function* () {
+      const client = yield* PorterClient
+      const result = yield* Effect.result(
+        client.request({ type: 'porter/create-notebook', account: generation.binding, title }),
+      )
+      if (!isCurrentNotebook(generation)) return undefined
+      if (Result.isFailure(result)) {
+        applyError(result.failure.reason)
+        return undefined
+      }
+      applyNotebookList(result.success.notebooks, result.success.created.id)
+      if (draftGeneration === submittedDraftGeneration) {
+        draftGeneration += 1
+        patch({ newNotebookTitle: '' })
+      }
+      return { ...generation.binding, notebookId: result.success.created.id }
+    })
+  }
+
   function beginSourceConsole(
     operation: SourceConsoleOperation,
   ): SourceConsoleGeneration | undefined {
@@ -418,6 +471,7 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
       accountOperationPending() ||
       state.pending.refresh ||
       state.pending.create ||
+      state.pending.send ||
       activeSourceConsole !== undefined
     ) {
       return undefined
@@ -603,7 +657,7 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
       patch({})
     },
     selectNotebook: (notebookId) => {
-      if (state.pending.create || activeSourceConsole !== undefined) return
+      if (state.pending.create || state.pending.send || activeSourceConsole !== undefined) return
       if (notebookId === '' || state.notebooks.some((notebook) => notebook.id === notebookId)) {
         // A deliberate pick overrides sticky preselection for the rest of the session.
         manualNotebookPick = true
@@ -684,29 +738,43 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
         const submittedDraftGeneration = draftGeneration
         const generation = beginNotebook('create')
         if (generation === undefined) return Effect.void
-        return Effect.gen(function* () {
-          const client = yield* PorterClient
-          const result = yield* Effect.result(
-            client.request({
-              type: 'porter/create-notebook',
-              account: generation.binding,
-              title,
-            }),
-          )
-          if (!isCurrentNotebook(generation)) return
-          if (Result.isFailure(result)) {
-            applyError(result.failure.reason)
-            return
-          }
-          applyNotebookList(result.success.notebooks, result.success.created.id)
-          if (draftGeneration === submittedDraftGeneration) {
-            draftGeneration += 1
-            patch({ newNotebookTitle: '' })
-          }
-        }).pipe(
+        return Effect.asVoid(dispatchCreate(generation, title, submittedDraftGeneration)).pipe(
           Effect.ensuring(
             Effect.sync(() => {
               finishNotebook('create', generation)
+            }),
+          ),
+        )
+      }),
+    addDocs: (docIds, defaultTitle) =>
+      Effect.suspend(() => {
+        if (docIds.length === 0) return Effect.succeed(undefined)
+        const existingTarget = notebookTargetFor(state.settings, state.selectedNotebookId)
+        const draft = state.newNotebookTitle
+        const submittedDraftGeneration = draftGeneration
+        const generation = beginNotebook('send')
+        if (generation === undefined) return Effect.succeed(undefined)
+        return Effect.gen(function* () {
+          const client = yield* PorterClient
+          let target = existingTarget
+          if (target === undefined) {
+            const title = draft.trim() === '' ? defaultTitle : draft.trim()
+            target = yield* dispatchCreate(generation, title, submittedDraftGeneration)
+            if (target === undefined) return undefined
+          }
+          const enqueued = yield* Effect.result(
+            client.request({ type: 'porter/queue-enqueue', docIds: [...docIds], target }),
+          )
+          if (!isCurrentNotebook(generation)) return undefined
+          if (Result.isFailure(enqueued)) {
+            applyError(enqueued.failure.reason)
+            return undefined
+          }
+          return enqueued.success.queue
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              finishNotebook('send', generation)
             }),
           ),
         )
