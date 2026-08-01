@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveInPageCapture } from './inpage'
+import { resolveInPageCapture, resolveWatchPageCapture } from './inpage'
 
 /**
  * Fixtures below are trimmed, real DOM snapshots captured live from
@@ -176,5 +176,30 @@ describe('resolveInPageCapture', () => {
     `)
     const tile = root.querySelector('ytd-video-renderer')
     expect(resolveInPageCapture(tile as Element)).toBeUndefined()
+  })
+})
+
+describe('resolveWatchPageCapture', () => {
+  it('resolves the current watch video and strips an incidental mix list param', () => {
+    expect(
+      resolveWatchPageCapture(
+        'https://www.youtube.com/watch?v=sF80I-TQiW0&list=RDsF80I-TQiW0&start_radio=1',
+      ),
+    ).toEqual({
+      url: 'https://www.youtube.com/watch?v=sF80I-TQiW0',
+      kind: 'video',
+    })
+  })
+
+  it('resolves a Shorts watch URL as kind short', () => {
+    expect(resolveWatchPageCapture('https://www.youtube.com/shorts/XXGN-xO_Wmg')).toEqual({
+      url: 'https://www.youtube.com/watch?v=XXGN-xO_Wmg',
+      kind: 'short',
+    })
+  })
+
+  it('returns undefined off the watch/shorts surface', () => {
+    expect(resolveWatchPageCapture('https://www.youtube.com/playlist?list=PLxyz')).toBeUndefined()
+    expect(resolveWatchPageCapture('https://www.youtube.com/')).toBeUndefined()
   })
 })

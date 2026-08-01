@@ -131,3 +131,12 @@ function classifyPlaylistHref(href: string): InPageCapture | undefined {
   }
   return undefined
 }
+
+/**
+ * Resolves the capturable target for the *current* desktop watch/shorts page
+ * (watch action-bar chip). Same single-video identity rules as tile video
+ * links — incidental mix `list=` is always stripped.
+ */
+export function resolveWatchPageCapture(pageUrl: string): InPageCapture | undefined {
+  return classifyVideoHref(pageUrl)
+}

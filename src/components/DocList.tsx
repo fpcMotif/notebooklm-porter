@@ -51,7 +51,7 @@ export function DocList({
           <div class="eyebrow mb-2">
             Queue · <span class="num">{docs.length}</span>
           </div>
-          {/* Capped so the queue can't push "Send to NotebookLM" past Chrome's 600px
+          {/* Capped so the queue can't push "Add to NotebookLM" past Chrome's 600px
               popup height once a handful of sources are staged. */}
           <ul class="card max-h-56 overflow-y-auto">
             {docs.map((doc) => {

@@ -23,10 +23,10 @@ interface NotebookPickerProps {
 }
 
 /**
- * The popup's default, minimized surface: pick an existing notebook, or
- * leave it on "+ New notebook" and let sending auto-create one titled from
- * what's being added. Everything else (queue detail, source cleanup,
- * backup/export, settings, debug) lives in the Manage section instead.
+ * The popup's default, minimized surface: Create New Notebook or Choose
+ * Notebook (aligned with the YouTube watch-bar menu), then Add. Everything
+ * else (queue detail, source cleanup, backup/export, settings, debug) lives
+ * in the Manage section instead.
  */
 export function NotebookPicker({
   hasAccounts,
@@ -45,11 +45,11 @@ export function NotebookPicker({
   onSend,
 }: NotebookPickerProps) {
   // Derived, not tracked separately: an empty selection — on first load, or
-  // because the user picked "+ New notebook" — always means the auto-create
-  // path. Deriving this (instead of a parallel boolean) is what makes it
-  // self-correct the moment selectedNotebookId changes for any reason,
-  // including a successful auto-create send populating it with the newly
-  // created notebook's id.
+  // because the user picked "Create New Notebook" — always means the
+  // auto-create path. Deriving this (instead of a parallel boolean) is what
+  // makes it self-correct the moment selectedNotebookId changes for any
+  // reason, including a successful auto-create send populating it with the
+  // newly created notebook's id.
   const newNotebookMode = selectedNotebookId === ''
   const displayValue = newNotebookMode ? NEW_NOTEBOOK_VALUE : selectedNotebookId
 
@@ -65,7 +65,7 @@ export function NotebookPicker({
   return (
     <>
       <label class="field-label mb-1.5 block" for="notebook-select">
-        Notebook
+        {newNotebookMode ? 'Create New Notebook' : 'Choose Notebook'}
       </label>
       <div class="flex items-center gap-2">
         <select
@@ -79,7 +79,7 @@ export function NotebookPicker({
             onSelectNotebook(value === NEW_NOTEBOOK_VALUE ? '' : value)
           }}
         >
-          <option value={NEW_NOTEBOOK_VALUE}>+ New notebook</option>
+          <option value={NEW_NOTEBOOK_VALUE}>Create New Notebook</option>
           {notebooks.map((notebook) => (
             <option key={notebook.id} value={notebook.id}>
               {notebook.title}
@@ -120,7 +120,7 @@ export function NotebookPicker({
         onClick={onSend}
       >
         {sendBusy && <span class="spinner" />}
-        {sendBusy ? 'Sending…' : 'Send to NotebookLM'}
+        {sendBusy ? 'Adding…' : 'Add to NotebookLM'}
       </button>
     </>
   )
