@@ -4,12 +4,16 @@ import { IpcError, NotLoggedIn } from '../fx/errors'
 import type { DebugLog, Http } from '../fx/services'
 import { fetchSession, listNotebooks, type NblmSession } from '../ingest/rpc/client'
 
-interface AccountBindingSettingsSnapshot {
-  readonly nblmAuthuser: number
+/** The account-lookup surface an arbitrary-authuser binding needs — a structural subset of `PorterSettings`. */
+export interface AccountsSnapshot {
   readonly accounts: readonly {
     readonly authuser: number
     readonly email: string
   }[]
+}
+
+interface AccountBindingSettingsSnapshot extends AccountsSnapshot {
+  readonly nblmAuthuser: number
 }
 
 export interface AuthenticatedNotebookLmAccount {
@@ -46,16 +50,33 @@ export type BoundAccountAuthentication =
   | { readonly status: 'authenticated'; readonly account: AuthenticatedNotebookLmAccount }
   | { readonly status: 'account-changed' }
 
+/** Snapshots the observed identity for an arbitrary positional slot (not necessarily the active one). */
+export function accountBindingForAuthuser(
+  settings: AccountsSnapshot,
+  authuser: number,
+): NotebookLmAccountBinding | undefined {
+  const account = settings.accounts.find((candidate) => candidate.authuser === authuser)
+  return account === undefined || account.email.trim() === ''
+    ? undefined
+    : { authuser, accountEmail: account.email }
+}
+
 /** Snapshots the observed identity for the active positional slot. */
 export function accountBindingFor(
   settings: AccountBindingSettingsSnapshot,
 ): NotebookLmAccountBinding | undefined {
-  const account = settings.accounts.find(
-    (candidate) => candidate.authuser === settings.nblmAuthuser,
-  )
-  return account === undefined || account.email.trim() === ''
-    ? undefined
-    : { authuser: settings.nblmAuthuser, accountEmail: account.email }
+  return accountBindingForAuthuser(settings, settings.nblmAuthuser)
+}
+
+/** Snapshots one concrete notebook under an arbitrary observed identity (not necessarily the active one). */
+export function notebookTargetForAuthuser(
+  settings: AccountsSnapshot,
+  authuser: number,
+  notebookId: string,
+): NotebookTarget | undefined {
+  if (notebookId === '') return undefined
+  const binding = accountBindingForAuthuser(settings, authuser)
+  return binding === undefined ? undefined : { ...binding, notebookId }
 }
 
 /** Snapshots one concrete notebook under the active observed identity. */
@@ -63,9 +84,7 @@ export function notebookTargetFor(
   settings: AccountBindingSettingsSnapshot,
   notebookId: string,
 ): NotebookTarget | undefined {
-  if (notebookId === '') return undefined
-  const binding = accountBindingFor(settings)
-  return binding === undefined ? undefined : { ...binding, notebookId }
+  return notebookTargetForAuthuser(settings, settings.nblmAuthuser, notebookId)
 }
 
 export function sameAccountBinding(

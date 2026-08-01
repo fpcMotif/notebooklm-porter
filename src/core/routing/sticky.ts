@@ -10,6 +10,8 @@
  * hostname instead — otherwise one page's target would leak onto every
  * other site the context-menu capture ever touches.
  */
+import { notebookTargetForAuthuser } from '../accounts/ownership'
+import type { AccountsSnapshot, NotebookTarget } from '../accounts/ownership'
 import type { SiteId } from '../model/types'
 
 export interface StickyTarget {
@@ -95,4 +97,27 @@ export function preferredRouteForDocs(
     }
   }
   return candidate
+}
+
+/** The account-lookup surface `resolveStickyNotebookTarget` needs — a structural subset of `PorterSettings`. */
+export interface StickyNotebookSettingsSnapshot extends AccountsSnapshot {
+  readonly stickyRoutes: StickyRouteMap
+}
+
+/**
+ * The full auto-route target for one fresh capture — the sticky target
+ * resolved to a verifiable `NotebookTarget` (with the account's current
+ * email), or `undefined` when there's no remembered route yet, or the
+ * remembered account slot no longer has a known email (signed out since).
+ * Used by in-page capture UIs (e.g. the YouTube tile menu/hover button) that
+ * want to auto-enqueue without ever opening the popup.
+ */
+export function resolveStickyNotebookTarget(
+  settings: StickyNotebookSettingsSnapshot,
+  site: SiteId,
+  canonicalUrl: string,
+): NotebookTarget | undefined {
+  const sticky = preferredRoute(settings.stickyRoutes, stickyRouteKey(site, canonicalUrl))
+  if (sticky === undefined) return undefined
+  return notebookTargetForAuthuser(settings, sticky.authuser, sticky.notebookId)
 }

@@ -6,8 +6,10 @@ import { buildRpcUrl, homeUrl, RPC_IDS } from '../ingest/rpc/protocol'
 import { nblmSessionHtml, rpcResponse } from '../ingest/rpc/testing'
 import {
   accountBindingFor,
+  accountBindingForAuthuser,
   authenticateBoundAccount,
   notebookTargetFor,
+  notebookTargetForAuthuser,
   notebookTargetKey,
   sameAccountBinding,
   sameNotebookTarget,
@@ -58,6 +60,43 @@ describe('NotebookLM account ownership', () => {
         notebookId: 'nb-2',
       }),
     )
+  })
+
+  it('derives a binding/target for an arbitrary authuser, independent of the active one', () => {
+    const settings = {
+      nblmAuthuser: 1,
+      accounts: [
+        { authuser: 0, email: 'zero@example.com' },
+        { authuser: 1, email: 'one@example.com' },
+      ],
+      notebookTargets: {},
+    }
+
+    assert.deepStrictEqual(accountBindingForAuthuser(settings, 0), {
+      authuser: 0,
+      accountEmail: 'zero@example.com',
+    })
+    assert.deepStrictEqual(notebookTargetForAuthuser(settings, 0, 'nb-1'), {
+      authuser: 0,
+      accountEmail: 'zero@example.com',
+      notebookId: 'nb-1',
+    })
+    // The active slot (authuser 1) is untouched by asking for slot 0.
+    assert.deepStrictEqual(accountBindingFor(settings), {
+      authuser: 1,
+      accountEmail: 'one@example.com',
+    })
+  })
+
+  it('derives no binding/target for an authuser with no known account', () => {
+    const settings = {
+      nblmAuthuser: 0,
+      accounts: [{ authuser: 0, email: 'f@example.com' }],
+      notebookTargets: {},
+    }
+
+    assert.isUndefined(accountBindingForAuthuser(settings, 5))
+    assert.isUndefined(notebookTargetForAuthuser(settings, 5, 'nb-1'))
   })
 
   it('uses a versioned, collision-safe key for the full notebook target', () => {

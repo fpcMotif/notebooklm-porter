@@ -4,6 +4,7 @@ import {
   preferredRoute,
   preferredRouteForDocs,
   recordRoute,
+  resolveStickyNotebookTarget,
   stickyRouteKey,
 } from './sticky'
 
@@ -126,6 +127,50 @@ describe('preferredRouteForDocs', () => {
         { site: 'youtube', canonicalUrl: 'https://youtube.com/a' },
         { site: 'reddit', canonicalUrl: 'https://reddit.com/r/x' },
       ]),
+    )
+  })
+})
+
+describe('resolveStickyNotebookTarget', () => {
+  it('returns undefined with no recorded route for the site', () => {
+    const settings = { accounts: [{ authuser: 0, email: 'f@example.com' }], stickyRoutes: {} }
+    assert.isUndefined(
+      resolveStickyNotebookTarget(settings, 'youtube', 'https://youtube.com/watch?v=x'),
+    )
+  })
+
+  it("resolves the remembered notebook target, looking up the sticky authuser's email", () => {
+    const stickyRoutes = recordRoute({}, 'youtube', target('nb-1', 1))
+    const settings = {
+      accounts: [
+        { authuser: 0, email: 'zero@example.com' },
+        { authuser: 1, email: 'one@example.com' },
+      ],
+      stickyRoutes,
+    }
+
+    assert.deepStrictEqual(
+      resolveStickyNotebookTarget(settings, 'youtube', 'https://youtube.com/watch?v=x'),
+      { authuser: 1, accountEmail: 'one@example.com', notebookId: 'nb-1' },
+    )
+  })
+
+  it('returns undefined when the sticky authuser has no known account (signed out since)', () => {
+    const stickyRoutes = recordRoute({}, 'youtube', target('nb-1', 5))
+    const settings = { accounts: [{ authuser: 0, email: 'f@example.com' }], stickyRoutes }
+
+    assert.isUndefined(
+      resolveStickyNotebookTarget(settings, 'youtube', 'https://youtube.com/watch?v=x'),
+    )
+  })
+
+  it('keys by SiteId, not by the specific URL, so any youtube capture shares the one sticky route', () => {
+    const stickyRoutes = recordRoute({}, 'youtube', target('nb-1', 0))
+    const settings = { accounts: [{ authuser: 0, email: 'f@example.com' }], stickyRoutes }
+
+    assert.deepStrictEqual(
+      resolveStickyNotebookTarget(settings, 'youtube', 'https://youtube.com/playlist?list=x'),
+      { authuser: 0, accountEmail: 'f@example.com', notebookId: 'nb-1' },
     )
   })
 })

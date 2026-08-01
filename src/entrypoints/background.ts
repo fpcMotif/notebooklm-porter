@@ -14,6 +14,7 @@ import {
 import { dbg } from '../core/debug'
 import { porterRuntime } from '../core/fx/runtime'
 import { REMOTE_PROFILE_ALARM, refreshRemoteProfile } from '../core/ingest/remote-profile-loader'
+import { NOTEBOOKLM_ORIGIN } from '../core/ingest/rpc/protocol'
 import { decodePorterMessage, type PorterMessage, type PorterReply } from '../core/messaging'
 import { formatDrainBurstNotification } from '../core/notify/notify'
 import {
@@ -42,7 +43,7 @@ const CAPTURE_COMMAND = 'capture-current-tab'
 const CAPTURE_FLASH_MS = 2000
 /** Fixed id: a second burst notification updates this one instead of stacking a new one. */
 const DRAIN_NOTIFICATION_ID = 'porter/drain-burst'
-const NOTEBOOKLM_URL = 'https://notebooklm.google.com/'
+const NOTEBOOKLM_URL = `${NOTEBOOKLM_ORIGIN}/`
 
 /** Reads the durable queue straight from storage — cheap enough for a badge refresh. */
 async function readQueueBadgeCounts(): Promise<BadgeQueueCounts> {
@@ -103,7 +104,7 @@ function flashCaptureBadge(tabId: number, url: string | undefined): Promise<void
   })
 }
 
-/** `browser.action.openPopup` needs a user gesture and can still reject; a notebooklm.google.com tab always works. */
+/** `browser.action.openPopup` needs a user gesture and can still reject; a notebook.google.com tab always works. */
 async function openNotebookLmOrPopup(): Promise<void> {
   try {
     await browser.action.openPopup()
@@ -238,22 +239,33 @@ export default defineBackground(() => {
       })
   })
 
-  browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const decoded = decodePorterMessage(message)
     if (decoded === undefined) return
     const run = () => porterRuntime.runPromise(handlePorterMessage(decoded))
     const domains = domainsForMessage(decoded.type)
     const messagePromise = domains.length > 0 ? storageLanes.run(domains, run) : run()
-    messagePromise.then(sendResponse).catch((err: unknown) => {
-      // Defects only — typed failures are flattened inside handlePorterMessage.
-      const detail = err instanceof Error && err.stack ? err.stack : err
-      console.error('[porter]', decoded.type, detail)
-      dbg('bg', `${decoded.type} died`, {
-        error: String(err),
-        ...(err instanceof Error && err.stack !== undefined ? { stack: err.stack } : {}),
+    messagePromise
+      .then((reply) => {
+        // In-page capture UIs (e.g. youtube.content.ts) have no popup open to
+        // show feedback in; flash the tab's badge as ambient confirmation,
+        // the same signal the keyboard-shortcut capture path already gives.
+        if (decoded.type === 'porter/capture-url' && reply.ok && sender.tab?.id !== undefined) {
+          void flashCaptureBadge(sender.tab.id, sender.tab.url).catch(() => undefined)
+        }
+        sendResponse(reply)
+        return undefined
       })
-      sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) })
-    })
+      .catch((err: unknown) => {
+        // Defects only — typed failures are flattened inside handlePorterMessage.
+        const detail = err instanceof Error && err.stack ? err.stack : err
+        console.error('[porter]', decoded.type, detail)
+        dbg('bg', `${decoded.type} died`, {
+          error: String(err),
+          ...(err instanceof Error && err.stack !== undefined ? { stack: err.stack } : {}),
+        })
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) })
+      })
     return true
   })
 

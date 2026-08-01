@@ -2,6 +2,15 @@ import type { Capturable, SourceAdapter } from '../types'
 import { captureYoutube, isMixList } from './capture'
 import { standaloneYoutubeVideo, youtubeVideoIdentity } from './video'
 
+/**
+ * Origins the in-page "Add to NotebookLM" content script (`youtube.content.ts`)
+ * runs on — deliberately narrower than `hostMatch` below (the background
+ * capture-permission set): the in-page menu/hover UI targets desktop
+ * youtube.com only. `m.youtube.com` has a different DOM and `youtu.be` is a
+ * redirector, not a UI surface — both out of scope for it.
+ */
+export const YOUTUBE_INPAGE_MATCHES = ['https://www.youtube.com/*'] as const
+
 export const youtubeAdapter: SourceAdapter = {
   id: 'youtube',
   hostMatch: [
