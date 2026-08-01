@@ -1,4 +1,3 @@
-import { useState } from 'preact/hooks'
 import { RefreshIcon } from './icons'
 import type { NotebookMeta } from '../core/notebooks/model'
 
@@ -17,7 +16,7 @@ interface NotebookPickerProps {
   onRefresh: () => void
   newNotebookTitle: string
   onNewNotebookTitleChange: (value: string) => void
-  /** Placeholder for the new-notebook title field, and what a send with nothing selected creates. */
+  /** Shown (and used) as the new-notebook title until the user edits it; also what a send with nothing selected creates. */
   suggestedTitle: string
   sendBusy: boolean
   onSend: () => void
@@ -45,11 +44,13 @@ export function NotebookPicker({
   sendBusy,
   onSend,
 }: NotebookPickerProps) {
-  // Local, presentation-only: which affordance the dropdown shows. Choosing
-  // "+ New notebook" clears the real selection (via onSelectNotebook('')) so
-  // a send with nothing chosen takes the auto-create path; this flag only
-  // decides whether the title field is visible.
-  const [newNotebookMode, setNewNotebookMode] = useState(false)
+  // Derived, not tracked separately: an empty selection — on first load, or
+  // because the user picked "+ New notebook" — always means the auto-create
+  // path. Deriving this (instead of a parallel boolean) is what makes it
+  // self-correct the moment selectedNotebookId changes for any reason,
+  // including a successful auto-create send populating it with the newly
+  // created notebook's id.
+  const newNotebookMode = selectedNotebookId === ''
   const displayValue = newNotebookMode ? NEW_NOTEBOOK_VALUE : selectedNotebookId
 
   if (!hasAccounts) {
@@ -75,16 +76,7 @@ export function NotebookPicker({
           disabled={controlsDisabled}
           onChange={(e) => {
             const value = e.currentTarget.value
-            if (value === NEW_NOTEBOOK_VALUE) {
-              setNewNotebookMode(true)
-              onSelectNotebook('')
-              // Pre-fill an editable starting point; don't clobber a draft the
-              // user already typed if they're returning to this affordance.
-              if (newNotebookTitle.trim() === '') onNewNotebookTitleChange(suggestedTitle)
-              return
-            }
-            setNewNotebookMode(false)
-            onSelectNotebook(value)
+            onSelectNotebook(value === NEW_NOTEBOOK_VALUE ? '' : value)
           }}
         >
           <option value={NEW_NOTEBOOK_VALUE}>+ New notebook</option>
@@ -112,8 +104,12 @@ export function NotebookPicker({
           aria-label="New notebook title"
           type="text"
           class="input mt-2 w-full"
-          placeholder={suggestedTitle}
-          value={newNotebookTitle}
+          // Pre-filled and editable, not a placeholder hint: an untouched
+          // draft displays (and, per addDocs, sends as) the suggested title.
+          // Typing edits from whatever's currently shown, so a first
+          // keystroke naturally becomes "<suggestion><char>", not a blank
+          // start — select-all is one gesture away if that's not wanted.
+          value={newNotebookTitle || suggestedTitle}
           onInput={(e) => onNewNotebookTitleChange(e.currentTarget.value)}
         />
       )}
