@@ -43,9 +43,11 @@ const TILE_QUERY = TILE_TAGS.join(',')
 
 const LABEL = 'Add to NotebookLM'
 const FEEDBACK_RESET_MS = 1800
-const HOVER_TILE_CLASS = 'porter-hover-tile'
 const HOVER_BUTTON_CLASS = 'porter-hover-add'
+const HOVER_VISIBLE_CLASS = 'porter-hover-add-visible'
 const STYLE_ELEMENT_ID = 'porter-inpage-style'
+/** Survives YouTube's own hover-preview overlay transiently stealing the pointer mid-hover (see `ensureStylesInjected`). */
+const HOVER_HIDE_DELAY_MS = 250
 
 const enhancedTiles = new WeakSet<Element>()
 const injectedListboxes = new WeakSet<Element>()
@@ -137,8 +139,11 @@ async function captureAndAutoEnqueue(capture: InPageCapture): Promise<CaptureOut
 // --- Hover button -----------------------------------------------------
 
 /**
- * Injected once. The button's own position/visibility live here rather than
- * inline styles so hover/focus-within toggling is plain CSS, not JS state;
+ * Injected once. Visibility is a plain class (`.${HOVER_VISIBLE_CLASS}`)
+ * toggled from JS, not a CSS `:hover`/`:focus-within` selector — YouTube's
+ * own hover-preview portals a new overlay over the thumbnail the instant the
+ * pointer lands, which steals `:hover` off the tile before a CSS-only button
+ * could ever be reached (see `attachHoverButton`'s grace-period handling).
  * `.porter-hover-tile`'s `position: relative` is scoped to a marker class
  * this script controls, never forced onto YouTube's own tile positioning
  * (that's still the conditional, safe-by-default `ensureTilePositioned`).
@@ -168,9 +173,7 @@ function ensureStylesInjected(): void {
       pointer-events: none;
       transition: opacity 120ms ease;
     }
-    .${HOVER_TILE_CLASS}:hover > .${HOVER_BUTTON_CLASS},
-    .${HOVER_TILE_CLASS}:focus-within > .${HOVER_BUTTON_CLASS},
-    .${HOVER_BUTTON_CLASS}:focus-visible {
+    .${HOVER_BUTTON_CLASS}.${HOVER_VISIBLE_CLASS} {
       opacity: 1;
       pointer-events: auto;
     }
@@ -212,7 +215,6 @@ function attachHoverButton(tile: Element): void {
   if (enhancedTiles.has(tile)) return
   enhancedTiles.add(tile)
   ensureTilePositioned(tile)
-  tile.classList.add(HOVER_TILE_CLASS)
 
   const button = document.createElement('button')
   button.type = 'button'
@@ -220,6 +222,25 @@ function attachHoverButton(tile: Element): void {
   button.innerHTML =
     '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>'
   setHoverButtonState(button, 'idle')
+
+  let hideTimer: ReturnType<typeof setTimeout> | undefined
+  const show = () => {
+    if (hideTimer !== undefined) clearTimeout(hideTimer)
+    hideTimer = undefined
+    button.classList.add(HOVER_VISIBLE_CLASS)
+  }
+  const scheduleHide = () => {
+    if (hideTimer !== undefined) clearTimeout(hideTimer)
+    hideTimer = setTimeout(() => button.classList.remove(HOVER_VISIBLE_CLASS), HOVER_HIDE_DELAY_MS)
+  }
+  if (tile instanceof HTMLElement) {
+    tile.addEventListener('mouseenter', show)
+    tile.addEventListener('mouseleave', scheduleHide)
+  }
+  button.addEventListener('mouseenter', show)
+  button.addEventListener('mouseleave', scheduleHide)
+  button.addEventListener('focus', show)
+  button.addEventListener('blur', scheduleHide)
 
   button.addEventListener('click', (event) => {
     event.preventDefault()
