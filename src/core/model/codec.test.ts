@@ -556,6 +556,28 @@ describe('decodeSourceDoc', () => {
     expect(decodeStoredSourceDocs([old, newest, middle])).toEqual([newest, middle])
   })
 
+  it('keeps the first row when duplicate documents share an identical capturedAt timestamp', () => {
+    const first = {
+      id: 'reddit:tie',
+      site: 'reddit',
+      kind: 'thread',
+      title: 'First',
+      canonicalUrl: 'https://example.com/first',
+      capturedAt: '2026-07-18T00:00:00.000Z',
+      markdown: '# First',
+      wordCount: 1,
+      truncated: false,
+    }
+    const second = {
+      ...first,
+      title: 'Second',
+      canonicalUrl: 'https://example.com/second',
+      markdown: '# Second',
+    }
+
+    expect(decodeStoredSourceDocs([first, second])).toEqual([first])
+  })
+
   it('rejects inherited fields and explicit undefined optionals', () => {
     const inherited = Object.create({ ...base, playlistVideos: [] })
     expect(decodeSourceDoc(inherited)).toBeUndefined()

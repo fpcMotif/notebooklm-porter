@@ -1,7 +1,15 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Result } from 'effect'
+import { MAX_PAGE_TEXT_LENGTH } from '../context-menu/capture'
 import { AlarmError, FetchError, HttpStatusError, IpcError } from './errors'
-import { makeAlarms, makeHttp, makeScripting, makeTabs } from './services'
+import {
+  MAX_PAGE_SNAPSHOT_CHARS,
+  extractPageSnapshot,
+  makeAlarms,
+  makeHttp,
+  makeScripting,
+  makeTabs,
+} from './services'
 
 function fakeFetch(impl: (url: string, init?: RequestInit) => Promise<Response>): typeof fetch {
   return impl as unknown as typeof fetch
@@ -167,6 +175,65 @@ describe('makeScripting', () => {
       if (Result.isFailure(result)) assert.instanceOf(result.failure, IpcError)
     }),
   )
+})
+
+function withDocument(title: string, html: string, run: () => void): void {
+  const prevTitle = document.title
+  const prevHtml = document.body.innerHTML
+  try {
+    document.title = title
+    document.body.innerHTML = html
+    run()
+  } finally {
+    document.title = prevTitle
+    document.body.innerHTML = prevHtml
+  }
+}
+
+describe('extractPageSnapshot', () => {
+  it('stays aligned with context-menu MAX_PAGE_TEXT_LENGTH', () => {
+    assert.strictEqual(MAX_PAGE_SNAPSHOT_CHARS, MAX_PAGE_TEXT_LENGTH)
+  })
+
+  it('prefers article over main and body, and trims document.title', () => {
+    withDocument(
+      '  Article Title  ',
+      '<div>Body text</div><main>Main text</main><article>Article text</article>',
+      () => {
+        assert.deepStrictEqual(extractPageSnapshot(), {
+          title: 'Article Title',
+          text: 'Article text',
+        })
+      },
+    )
+  })
+
+  it('falls back to main when article is absent', () => {
+    withDocument('Main Page', '<div>Body text</div><main>Main text</main>', () => {
+      assert.deepStrictEqual(extractPageSnapshot(), {
+        title: 'Main Page',
+        text: 'Main text',
+      })
+    })
+  })
+
+  it('falls back to body when both article and main are absent', () => {
+    withDocument('Body Page', '<section>Body fallback</section>', () => {
+      assert.deepStrictEqual(extractPageSnapshot(), {
+        title: 'Body Page',
+        text: 'Body fallback',
+      })
+    })
+  })
+
+  it('caps extracted text at MAX_PAGE_SNAPSHOT_CHARS', () => {
+    const oversized = 'x'.repeat(MAX_PAGE_SNAPSHOT_CHARS + 50)
+    withDocument('Long Page', `<article>${oversized}</article>`, () => {
+      const snapshot = extractPageSnapshot()
+      assert.strictEqual(snapshot.text.length, MAX_PAGE_SNAPSHOT_CHARS)
+      assert.strictEqual(snapshot.text, 'x'.repeat(MAX_PAGE_SNAPSHOT_CHARS))
+    })
+  })
 })
 
 describe('makeTabs', () => {

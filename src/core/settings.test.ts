@@ -159,6 +159,56 @@ describe('settings', () => {
     }).pipe(Effect.provide(kvTest())),
   )
 
+  it('rejects sticky routes with invalid dates or non-plain prototypes', () => {
+    const inherited = Object.create({
+      notebookId: 'nb-proto',
+      authuser: 0,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }) as unknown
+    const stored = decodeStoredSettings({
+      stickyRoutes: {
+        valid: { notebookId: 'nb-ok', authuser: 0, updatedAt: '2026-01-01T00:00:00.000Z' },
+        invalidDate: { notebookId: 'nb-bad-date', authuser: 0, updatedAt: 'not-a-date' },
+        inherited,
+      },
+    })
+
+    assert.deepStrictEqual(stored.stickyRoutes, {
+      valid: { notebookId: 'nb-ok', authuser: 0, updatedAt: '2026-01-01T00:00:00.000Z' },
+    })
+  })
+
+  it.effect(
+    'updateSettings canonicalizes merged settings via decodeStoredSettings before saving',
+    () =>
+      Effect.gen(function* () {
+        const saved = yield* updateSettings({
+          nblmAuthuser: -5,
+          accounts: [
+            { authuser: 0, email: '   ' },
+            { authuser: 1, email: 'valid@example.com' },
+          ],
+          notebookTargets: { reddit: 'nb-1', youtube: '   ' },
+          stickyRoutes: {
+            reddit: { notebookId: 'nb-1', authuser: 1, updatedAt: '2026-01-01T00:00:00.000Z' },
+            youtube: { notebookId: 'nb-2', authuser: 1, updatedAt: 'not-a-date' },
+          },
+        })
+
+        assert.deepStrictEqual(saved, {
+          nblmAuthuser: 0,
+          accounts: [{ authuser: 1, email: 'valid@example.com' }],
+          notebookTargets: { reddit: 'nb-1' },
+          stickyRoutes: {
+            reddit: { notebookId: 'nb-1', authuser: 1, updatedAt: '2026-01-01T00:00:00.000Z' },
+          },
+          autoExportVault: false,
+        })
+        const reread = yield* getSettings()
+        assert.deepStrictEqual(reread, saved)
+      }).pipe(Effect.provide(kvTest())),
+  )
+
   it('reads the convex URL only through the sanitizing read path', () => {
     assert.strictEqual(
       convexUrlFromSettings({ ...DEFAULT_SETTINGS, convexUrl: 'https://demo.convex.cloud/' }),

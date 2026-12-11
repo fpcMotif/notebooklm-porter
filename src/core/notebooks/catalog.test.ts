@@ -653,4 +653,186 @@ describe('Notebook catalog', () => {
       assert.notInclude(kvOperations, 'get:porter/settings')
     }),
   )
+
+  it.effect(
+    'serializes overlapping readNotebookCatalog and createCatalogNotebook under catalogPermit',
+    () =>
+      Effect.gen(function* () {
+        const createEntered = yield* Deferred.make<void>()
+        const releaseCreate = yield* Deferred.make<void>()
+        const requests: string[] = []
+        let listCalls = 0
+        const kv = faultingKv({ 'porter/settings': DEFAULT_SETTINGS })
+        const layer = Layer.mergeAll(
+          kv.layer,
+          httpHandlerTest((url) =>
+            Effect.suspend(() => {
+              requests.push(url)
+              if (url === HOME_URL) return Effect.succeed(SESSION_HTML)
+              if (url === CREATE_URL) {
+                return Deferred.succeed(createEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseCreate)),
+                  Effect.as(rpcResponse(RPC_IDS.createNotebook, ['Created', null, 'nb-new'])),
+                )
+              }
+              if (url === LIST_URL) {
+                listCalls += 1
+                return Effect.succeed(
+                  listCalls === 1
+                    ? notebookListResponse([{ id: 'nb-old', title: 'Old' }])
+                    : notebookListResponse([
+                        { id: 'nb-old', title: 'Old' },
+                        { id: 'nb-new', title: 'Created' },
+                      ]),
+                )
+              }
+              return Effect.die(`Unexpected URL: ${url}`)
+            }),
+          ),
+          debugLogTest(),
+        )
+
+        const createFiber = yield* createCatalogNotebook(ACCOUNT, 'Created').pipe(
+          Effect.provide(layer),
+          Effect.forkChild,
+        )
+        yield* Deferred.await(createEntered)
+
+        const readFiber = yield* readNotebookCatalog(ACCOUNT).pipe(
+          Effect.provide(layer),
+          Effect.forkChild,
+        )
+        yield* Effect.yieldNow
+        yield* Effect.yieldNow
+
+        // readNotebookCatalog must wait behind createCatalogNotebook before touching the network.
+        assert.deepStrictEqual(requests, [HOME_URL, LIST_URL, CREATE_URL])
+
+        yield* Deferred.succeed(releaseCreate, undefined)
+        const created = yield* Fiber.join(createFiber)
+        const read = yield* Fiber.join(readFiber)
+
+        assert.strictEqual(created.created.id, 'nb-new')
+        assert.deepStrictEqual(read, [
+          { id: 'nb-old', title: 'Old' },
+          { id: 'nb-new', title: 'Created' },
+        ])
+        // After create commits the cache and releases catalogPermit, read hits cache after HOME_URL.
+        assert.deepStrictEqual(requests, [HOME_URL, LIST_URL, CREATE_URL, LIST_URL, HOME_URL])
+      }),
+  )
+
+  it.effect(
+    'settles ambiguous create statuses (408, 429, FetchError, ProtocolDrift) as NotebookCreationUncertain',
+    () =>
+      Effect.gen(function* () {
+        const cases: ReadonlyArray<{
+          label: string
+          reply: HttpTestReply
+          expectedReason: NotebookCreationUncertain['reason']
+          expectedStatus?: number
+        }> = [
+          {
+            label: '408',
+            reply: { body: 'timeout', status: 408 },
+            expectedReason: 'http-status',
+            expectedStatus: 408,
+          },
+          {
+            label: '429',
+            reply: { body: 'rate limited', status: 429 },
+            expectedReason: 'http-status',
+            expectedStatus: 429,
+          },
+          {
+            label: 'FetchError',
+            reply: { error: new TypeError('network down') },
+            expectedReason: 'network',
+          },
+          {
+            label: 'ProtocolDrift',
+            reply: rpcResponse('unrelated-rpc', null),
+            expectedReason: 'protocol-drift',
+          },
+        ]
+
+        for (const testCase of cases) {
+          const requests: RecordedHttpRequest[] = []
+          const logs: DebugEntry[] = []
+          const { layer } = catalogLayer({
+            requests,
+            logs,
+            responses: {
+              [LIST_URL]: [notebookListResponse([]), notebookListResponse([])],
+              [CREATE_URL]: testCase.reply,
+            },
+          })
+
+          const result = yield* Effect.result(
+            createCatalogNotebook(ACCOUNT, `Title ${testCase.label}`).pipe(Effect.provide(layer)),
+          )
+
+          assert.isTrue(Result.isFailure(result), `expected failure for ${testCase.label}`)
+          if (Result.isFailure(result)) {
+            assert.instanceOf(result.failure, NotebookCreationUncertain)
+            if (result.failure instanceof NotebookCreationUncertain) {
+              assert.strictEqual(result.failure.stage, 'create-request')
+              assert.strictEqual(result.failure.reason, testCase.expectedReason)
+              assert.strictEqual(result.failure.status, testCase.expectedStatus)
+            }
+          }
+          assert.strictEqual(
+            requests.filter((request) => request.url === CREATE_URL).length,
+            1,
+            `create must not replay for ${testCase.label}`,
+          )
+          assert.strictEqual(
+            requests.filter((request) => request.url === LIST_URL).length,
+            2,
+            `reconciliation list should run once for ${testCase.label}`,
+          )
+          assert.isDefined(catalogEntry(logs, 'create-uncertain'))
+        }
+      }),
+  )
+
+  it.effect('does not misidentify a hintedId already present in beforeIds as newly created', () =>
+    Effect.gen(function* () {
+      const requests: RecordedHttpRequest[] = []
+      const logs: DebugEntry[] = []
+      const existing = [{ id: 'existing-nb', title: 'Existing' }]
+      const { layer } = catalogLayer({
+        requests,
+        logs,
+        responses: {
+          [LIST_URL]: [
+            notebookListResponse(existing),
+            notebookListResponse(existing),
+            notebookListResponse(existing),
+            notebookListResponse(existing),
+          ],
+          [CREATE_URL]: rpcResponse(RPC_IDS.createNotebook, [['Existing', null, 'existing-nb']]),
+        },
+      })
+
+      const fiber = yield* createCatalogNotebook(ACCOUNT, 'Existing').pipe(
+        Effect.provide(layer),
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust('800 millis')
+      const result = yield* Effect.result(Fiber.join(fiber))
+
+      assert.isTrue(Result.isFailure(result))
+      if (Result.isFailure(result)) {
+        assert.instanceOf(result.failure, NotebookCreationUncertain)
+        if (result.failure instanceof NotebookCreationUncertain) {
+          assert.strictEqual(result.failure.stage, 'created-notebook')
+          assert.strictEqual(result.failure.reason, 'missing-id')
+        }
+      }
+      assert.strictEqual(requests.filter((request) => request.url === CREATE_URL).length, 1)
+      assert.strictEqual(requests.filter((request) => request.url === LIST_URL).length, 4)
+      assert.isUndefined(catalogEntry(logs, 'create'))
+    }),
+  )
 })

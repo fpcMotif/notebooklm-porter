@@ -23,37 +23,46 @@ const capture = {
   },
 }
 
-const validMessages: readonly PorterMessage[] = [
-  { type: 'porter/detect', url: 'https://example.com' },
-  {
+const validMessagesByType: {
+  [K in PorterMessage['type']]: Extract<PorterMessage, { type: K }>
+} = {
+  'porter/detect': { type: 'porter/detect', url: 'https://example.com' },
+  'porter/capture-url': {
     type: 'porter/capture-url',
     url: 'https://example.com',
     tabId: 1,
     options: { enrichTranscripts: true },
   },
-  { type: 'porter/capture-page', tabId: 1 },
-  { type: 'porter/capture-result', capture },
-  { type: 'porter/list-docs' },
-  { type: 'porter/delete-doc', docId: 'doc-1' },
-  { type: 'porter/export', docIds: ['doc-1'], format: 'markdown' },
-  { type: 'porter/queue-enqueue', docIds: ['doc-1'], target },
-  { type: 'porter/queue-status' },
-  { type: 'porter/queue-retry', jobIds: ['job-1'] },
-  { type: 'porter/watch-create', docId: 'doc-1', target },
-  { type: 'porter/watch-list' },
-  { type: 'porter/watch-remove', watchId: 'watch-1' },
-  { type: 'porter/list-notebooks', account: binding, forceRefresh: true },
-  { type: 'porter/create-notebook', account: binding, title: 'New notebook' },
-  { type: 'porter/nblm-scan-console', target },
-  { type: 'porter/nblm-dedupe', target },
-  { type: 'porter/nblm-retry-source', target, sourceId: 'source-1' },
-  { type: 'porter/accounts-refresh' },
-  { type: 'porter/get-settings' },
-  { type: 'porter/update-settings', patch: { driveClientId: '' } },
-  { type: 'porter/backup-drive', docIds: ['doc-1'] },
-  { type: 'porter/debug-log' },
-  { type: 'porter/debug-clear' },
-]
+  'porter/capture-page': { type: 'porter/capture-page', tabId: 1 },
+  'porter/capture-result': { type: 'porter/capture-result', capture },
+  'porter/list-docs': { type: 'porter/list-docs' },
+  'porter/delete-doc': { type: 'porter/delete-doc', docId: 'doc-1' },
+  'porter/export': { type: 'porter/export', docIds: ['doc-1'], format: 'markdown' },
+  'porter/export-vault': { type: 'porter/export-vault', docIds: ['doc-1'] },
+  'porter/queue-enqueue': { type: 'porter/queue-enqueue', docIds: ['doc-1'], target },
+  'porter/queue-status': { type: 'porter/queue-status' },
+  'porter/queue-retry': { type: 'porter/queue-retry', jobIds: ['job-1'] },
+  'porter/watch-create': { type: 'porter/watch-create', docId: 'doc-1', target },
+  'porter/watch-list': { type: 'porter/watch-list' },
+  'porter/watch-remove': { type: 'porter/watch-remove', watchId: 'watch-1' },
+  'porter/list-notebooks': { type: 'porter/list-notebooks', account: binding, forceRefresh: true },
+  'porter/create-notebook': {
+    type: 'porter/create-notebook',
+    account: binding,
+    title: 'New notebook',
+  },
+  'porter/nblm-scan-console': { type: 'porter/nblm-scan-console', target },
+  'porter/nblm-dedupe': { type: 'porter/nblm-dedupe', target },
+  'porter/nblm-retry-source': { type: 'porter/nblm-retry-source', target, sourceId: 'source-1' },
+  'porter/accounts-refresh': { type: 'porter/accounts-refresh' },
+  'porter/get-settings': { type: 'porter/get-settings' },
+  'porter/update-settings': { type: 'porter/update-settings', patch: { driveClientId: '' } },
+  'porter/backup-drive': { type: 'porter/backup-drive', docIds: ['doc-1'] },
+  'porter/debug-log': { type: 'porter/debug-log' },
+  'porter/debug-clear': { type: 'porter/debug-clear' },
+}
+
+const validMessages: readonly PorterMessage[] = Object.values(validMessagesByType)
 
 describe('decodePorterMessage', () => {
   it('decodes every known message tag and drops extra top-level fields', () => {
@@ -181,5 +190,22 @@ describe('unwrapPorterReply', () => {
     const failure = await Effect.runPromise(Effect.flip(unwrapPorterReply(reply)))
     expect(failure).toBeInstanceOf(IpcError)
     expect(failure.reason).toBe('boom')
+  })
+
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['primitive', 'oops'],
+    ['array', []],
+    ['missing ok', {}],
+    ['non-boolean ok', { ok: 'true', docs: [] }],
+    ['non-plain prototype', Object.create({ ok: true, docs: [] })],
+    ['malformed error field', { ok: false, error: 42 }],
+  ])('fails with IpcError instead of throwing on %s reply', async (_label, malformed) => {
+    const failure = await Effect.runPromise(
+      Effect.flip(unwrapPorterReply(malformed as unknown as PorterReply<'porter/list-docs'>)),
+    )
+    expect(failure).toBeInstanceOf(IpcError)
+    expect(failure.reason.length).toBeGreaterThan(0)
   })
 })

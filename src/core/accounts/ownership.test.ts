@@ -97,6 +97,17 @@ describe('NotebookLM account ownership', () => {
     )
   })
 
+  it('derives no target from a whitespace-only notebook id', () => {
+    const settings = {
+      nblmAuthuser: 0,
+      accounts: [{ authuser: 0, email: 'f@example.com' }],
+    }
+
+    for (const notebookId of ['', '   ', '\t\n']) {
+      assert.isUndefined(notebookTargetFor(settings, notebookId))
+    }
+  })
+
   it('derives no binding from a blank observed email', () => {
     for (const email of ['', '   ']) {
       const settings = {
@@ -147,6 +158,22 @@ describe('NotebookLM account ownership', () => {
 
       assert.deepStrictEqual(result, { status: 'account-changed' })
     }).pipe(Effect.provide(ownershipLayer('"SNlM0e":"csrf-token-1"'))),
+  )
+
+  it.effect('rejects blank or whitespace-only binding or live session emails', () =>
+    Effect.gen(function* () {
+      const blankBinding = yield* authenticateBoundAccount({
+        authuser: 0,
+        accountEmail: '   ',
+      })
+      const blankLive = yield* authenticateBoundAccount({
+        authuser: 0,
+        accountEmail: 'f@example.com',
+      })
+
+      assert.deepStrictEqual(blankBinding, { status: 'account-changed' })
+      assert.deepStrictEqual(blankLive, { status: 'account-changed' })
+    }).pipe(Effect.provide(ownershipLayer('"SNlM0e":"csrf-token-1"...."oPEP7c":"   "'))),
   )
 
   it.effect('keeps stored-binding transport failures in the error channel', () =>
@@ -281,4 +308,24 @@ describe('NotebookLM account ownership', () => {
       ),
     )
   })
+
+  it.effect('rejects blank notebookId before any HTTP session or listing call', () =>
+    Effect.gen(function* () {
+      const requests: RecordedHttpRequest[] = []
+      const result = yield* Effect.result(
+        verifyNotebookTarget({
+          notebookId: '   ',
+          authuser: 0,
+          accountEmail: 'f@example.com',
+        }).pipe(Effect.provide(ownershipLayer(SESSION_HTML, requests))),
+      )
+
+      assert.isTrue(Result.isFailure(result))
+      if (Result.isFailure(result)) {
+        assert.instanceOf(result.failure, IpcError)
+        assert.strictEqual(result.failure.reason, 'Choose a notebook from the current account')
+      }
+      assert.strictEqual(requests.length, 0)
+    }),
+  )
 })

@@ -12,17 +12,12 @@ import type {
   VideoEntry,
   WebCapture,
 } from './types'
+import { isRecord } from '../fx/guards'
 import { isSiteId, isThreadSiteId } from './types'
 
 type UnknownRecord = Record<string, unknown>
 
 const mediaKinds = new Set<MediaRef['kind']>(['image', 'video', 'link-card'])
-
-function isRecord(value: unknown): value is UnknownRecord {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)

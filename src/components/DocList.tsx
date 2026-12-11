@@ -1,4 +1,4 @@
-import type { NotebookLmAccountBinding, NotebookTarget } from '../core/accounts/ownership'
+import type { NotebookLmAccountBinding, NotebookTarget } from '../core/accounts/target'
 import type { NotebookMeta } from '../core/notebooks/model'
 import type { SourceDoc } from '../core/model/types'
 import { watchForTarget, watchTargetLabel } from '../core/popup/watches'

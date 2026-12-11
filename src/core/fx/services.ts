@@ -131,7 +131,15 @@ interface ScriptingApi {
   executeScript: (details: { target: { tabId: number }; func: () => unknown }) => Promise<unknown[]>
 }
 
-function extractPageSnapshot(): PageText {
+/**
+ * Maximum characters captured from an active tab's DOM. Kept aligned with
+ * `MAX_PAGE_TEXT_LENGTH` in `context-menu/capture.ts` (asserted in
+ * `services.test.ts`); `extractPageSnapshot` repeats the literal because
+ * `browser.scripting.executeScript` serializes `func` without module closures.
+ */
+export const MAX_PAGE_SNAPSHOT_CHARS = 100_000
+
+export function extractPageSnapshot(): PageText {
   const root = document.querySelector('article') ?? document.querySelector('main') ?? document.body
   return {
     title: document.title.trim(),

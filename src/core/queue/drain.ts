@@ -429,50 +429,67 @@ export function drainQueue(
       // Server-side reconciliation: NotebookLM is append-only, so a unit already
       // present in the notebook must never be resent — even when the local ledger
       // has no receipt (wiped storage, other device, uncertain retry that landed).
-      if (failedSourceListings.has(job.target.notebookId)) {
-        const settled = settleSourceListingFailure(queue, job, now)
-        queue = settled.queue
-        yield* saveQueue(queue)
-        lastResult = { status: settled.status, jobId: job.id }
-        bump(settled.status)
-        continue
-      }
-      let sources = sourcesByNotebook.get(job.target.notebookId)
-      if (sources === undefined) {
-        const sourcesResult = yield* Effect.result(
-          listSources(job.target.notebookId, session, job.target.authuser, { retry: false }),
-        )
-        if (Result.isFailure(sourcesResult)) {
-          if (sourcesResult.failure instanceof ProtocolDrift) {
-            queue = settleTerminalFailure(
-              queue,
-              job.id,
-              'NotebookLM changed its notebook source listing; choose the target again before retrying',
-              now,
-              'blocked',
-            )
-            yield* debugLog.log(
-              'queue',
-              'source listing drift → blocked',
-              { snippet: sourcesResult.failure.snippet },
-              { run, level: 'warn' },
-            )
-            yield* saveQueue(queue)
-            lastResult = { status: 'blocked', jobId: job.id }
-            bump('blocked')
-            continue
-          }
-          const isNetwork =
-            sourcesResult.failure instanceof FetchError ||
-            sourcesResult.failure instanceof HttpStatusError
-          if (isNetwork) {
-            failedSourceListings.add(job.target.notebookId)
-            const settled = settleSourceListingFailure(queue, job, now)
+      // Skipped when already routing through Tier B DOM fallback: if batchexecute
+      // drifted globally, listSources would fail with ProtocolDrift and block
+      // delivery before deliverViaDom can run.
+      if (!useDom) {
+        if (failedSourceListings.has(job.target.notebookId)) {
+          const settled = settleSourceListingFailure(queue, job, now)
+          queue = settled.queue
+          yield* saveQueue(queue)
+          lastResult = { status: settled.status, jobId: job.id }
+          bump(settled.status)
+          continue
+        }
+        let sources = sourcesByNotebook.get(job.target.notebookId)
+        if (sources === undefined) {
+          const sourcesResult = yield* Effect.result(
+            listSources(job.target.notebookId, session, job.target.authuser, { retry: false }),
+          )
+          if (Result.isFailure(sourcesResult)) {
+            if (sourcesResult.failure instanceof ProtocolDrift) {
+              queue = settleTerminalFailure(
+                queue,
+                job.id,
+                'NotebookLM changed its notebook source listing; choose the target again before retrying',
+                now,
+                'blocked',
+              )
+              yield* debugLog.log(
+                'queue',
+                'source listing drift → blocked',
+                { snippet: sourcesResult.failure.snippet },
+                { run, level: 'warn' },
+              )
+              yield* saveQueue(queue)
+              lastResult = { status: 'blocked', jobId: job.id }
+              bump('blocked')
+              continue
+            }
+            const isNetwork =
+              sourcesResult.failure instanceof FetchError ||
+              sourcesResult.failure instanceof HttpStatusError
+            if (isNetwork) {
+              failedSourceListings.add(job.target.notebookId)
+              const settled = settleSourceListingFailure(queue, job, now)
+              yield* debugLog.log(
+                'queue',
+                'source listing failed',
+                { disposition: settled.status, error: String(sourcesResult.failure) },
+                { run, level: settled.status === 'retrying' ? 'warn' : 'error' },
+              )
+              queue = settled.queue
+              yield* saveQueue(queue)
+              lastResult = { status: settled.status, jobId: job.id }
+              bump(settled.status)
+              continue
+            }
+            const settled = settleFailure(queue, job, sourcesResult.failure, now)
             yield* debugLog.log(
               'queue',
               'source listing failed',
               { disposition: settled.status, error: String(sourcesResult.failure) },
-              { run, level: settled.status === 'retrying' ? 'warn' : 'error' },
+              { run, level: settled.status === 'uncertain' ? 'warn' : 'error' },
             )
             queue = settled.queue
             yield* saveQueue(queue)
@@ -480,43 +497,31 @@ export function drainQueue(
             bump(settled.status)
             continue
           }
-          const settled = settleFailure(queue, job, sourcesResult.failure, now)
+          sources = sourcesResult.success
+          sourcesByNotebook.set(job.target.notebookId, sources)
+        }
+
+        const match = reconcileUnits([job.unit], sources).present[0]
+        if (match !== undefined) {
+          ledger = recordSynced(ledger, job.target, [
+            { id: job.unit.id, contentHash: job.unit.contentHash, now },
+          ])
+          yield* saveLedger(ledger)
+          queue = removeJob(queue, job.id)
+          yield* saveQueue(queue)
           yield* debugLog.log(
             'queue',
-            'source listing failed',
-            { disposition: settled.status, error: String(sourcesResult.failure) },
-            { run, level: settled.status === 'uncertain' ? 'warn' : 'error' },
+            'skip server-present',
+            {
+              sourceId: match.source.id,
+              ...(match.errored ? { errored: true } : {}),
+            },
+            { run },
           )
-          queue = settled.queue
-          yield* saveQueue(queue)
-          lastResult = { status: settled.status, jobId: job.id }
-          bump(settled.status)
+          lastResult = { status: 'sent', jobId: job.id }
+          bump('sent')
           continue
         }
-        sources = sourcesResult.success
-        sourcesByNotebook.set(job.target.notebookId, sources)
-      }
-
-      const match = reconcileUnits([job.unit], sources).present[0]
-      if (match !== undefined) {
-        ledger = recordSynced(ledger, job.target, [
-          { id: job.unit.id, contentHash: job.unit.contentHash, now },
-        ])
-        yield* saveLedger(ledger)
-        queue = removeJob(queue, job.id)
-        yield* saveQueue(queue)
-        yield* debugLog.log(
-          'queue',
-          'skip server-present',
-          {
-            sourceId: match.source.id,
-            ...(match.errored ? { errored: true } : {}),
-          },
-          { run },
-        )
-        lastResult = { status: 'sent', jobId: job.id }
-        bump('sent')
-        continue
       }
 
       // Point of no return: a worker killed after this write is recovered as

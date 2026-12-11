@@ -1,5 +1,5 @@
 import { defineConfig } from 'wxt'
-import preact from '@preact/preset-vite'
+import { preact } from '@preact/preset-vite'
 import tailwindcss from '@tailwindcss/vite'
 import { allHostPermissions } from './src/core/adapters/registry'
 

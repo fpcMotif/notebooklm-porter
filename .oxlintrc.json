@@ -1,6 +1,15 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "react", "vitest"],
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "promise",
+    "react",
+    "jsx-a11y",
+    "vitest"
+  ],
   "categories": {
     "correctness": "error",
     "suspicious": "warn",
@@ -16,9 +25,153 @@
     "serviceworker": true,
     "es2024": true
   },
+  "settings": {
+    "jsx-a11y": {
+      "attributes": {
+        "for": ["htmlFor", "for"]
+      }
+    }
+  },
   "rules": {
     "react/react-in-jsx-scope": "off",
-    "import/no-unassigned-import": ["warn", { "allow": ["**/*.css"] }]
+    "import/no-unassigned-import": ["warn", { "allow": ["**/*.css"] }],
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "no-restricted-globals": [
+      "error",
+      {
+        "name": "chrome",
+        "message": "Use WXT's auto-imported browser global instead of chrome."
+      }
+    ],
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "wxt/browser",
+            "message": "Use WXT's auto-imported browser global instead of importing wxt/browser."
+          },
+          {
+            "name": "wxt/utils/define-background",
+            "message": "defineBackground is auto-imported by WXT; do not import it."
+          },
+          {
+            "name": "wxt/utils/define-content-script",
+            "message": "defineContentScript is auto-imported by WXT; do not import it."
+          }
+        ]
+      }
+    ]
   },
+  "overrides": [
+    {
+      "files": ["convex/**/*.ts"],
+      "rules": {
+        "no-underscore-dangle": ["warn", { "allow": ["_id", "_creationTime"] }]
+      }
+    },
+    {
+      "files": ["src/core/**/*.ts", "src/core/**/*.tsx"],
+      "excludeFiles": ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "wxt/browser",
+                "message": "Use WXT's auto-imported browser global instead of importing wxt/browser."
+              },
+              {
+                "name": "wxt/utils/define-background",
+                "message": "defineBackground is auto-imported by WXT; do not import it."
+              },
+              {
+                "name": "wxt/utils/define-content-script",
+                "message": "defineContentScript is auto-imported by WXT; do not import it."
+              },
+              {
+                "name": "preact",
+                "message": "src/core must stay UI-framework-agnostic; do not import preact."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["preact/*"],
+                "message": "src/core must stay UI-framework-agnostic; do not import preact/*."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/core/adapters/*/parse.ts",
+        "src/core/adapters/*/extract.ts",
+        "src/core/adapters/*/graphql.ts",
+        "src/core/adapters/*/video.ts",
+        "src/core/adapters/*/transcript.ts"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "chrome",
+            "message": "Use WXT's auto-imported browser global instead of chrome."
+          },
+          {
+            "name": "fetch",
+            "message": "Pure adapter parser modules must not perform network I/O."
+          },
+          {
+            "name": "browser",
+            "message": "Pure adapter parser modules must not touch browser extension APIs."
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "Pure adapter parser modules must not perform network I/O."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/core/queue/**/*.ts", "src/core/watch/**/*.ts"],
+      "excludeFiles": ["**/*.test.ts", "**/*.spec.ts"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "chrome",
+            "message": "Use WXT's auto-imported browser global instead of chrome."
+          },
+          {
+            "name": "setTimeout",
+            "message": "Use Alarms instead of setTimeout in durable MV3 queue/watch logic."
+          },
+          {
+            "name": "setInterval",
+            "message": "Use Alarms instead of setInterval in durable MV3 queue/watch logic."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/entrypoints/x-tee.content.ts"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "chrome",
+            "message": "x-tee runs in the page MAIN world and cannot access chrome APIs."
+          },
+          {
+            "name": "browser",
+            "message": "x-tee runs in the page MAIN world and cannot access browser extension APIs."
+          }
+        ]
+      }
+    }
+  ],
   "ignorePatterns": [".output", ".wxt", "node_modules", "coverage"]
 }

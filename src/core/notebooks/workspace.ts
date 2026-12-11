@@ -5,12 +5,12 @@ import {
   sameNotebookTarget,
   type NotebookLmAccountBinding,
   type NotebookTarget,
-} from '../accounts/ownership'
+} from '../accounts/target'
 import type { IpcError } from '../fx/errors'
 import type { ConsoleScan } from '../ingest/sources/console'
 import { PorterClient, type PorterClientShape } from '../messaging'
 import type { SiteId } from '../model/types'
-import { preferredRouteForDocs } from '../routing/sticky'
+import { preferredRouteForDocs, type StickyTarget } from '../routing/sticky'
 import { DEFAULT_SETTINGS, resolveNotebookTarget, type PorterSettings } from '../settings'
 import type { NotebookMeta } from './model'
 
@@ -98,11 +98,15 @@ interface SourceConsoleGeneration {
 }
 
 function copySettings(settings: PorterSettings): DeepReadonly<PorterSettings> {
+  const stickyRoutes: Record<string, StickyTarget> = {}
+  for (const [key, route] of Object.entries(settings.stickyRoutes ?? {})) {
+    stickyRoutes[key] = { ...route }
+  }
   return {
     ...settings,
     accounts: settings.accounts.map((account) => ({ ...account })),
     notebookTargets: { ...settings.notebookTargets },
-    stickyRoutes: { ...settings.stickyRoutes },
+    stickyRoutes,
   }
 }
 
@@ -189,12 +193,15 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
   let activeBootstrap: number | undefined
   let notebookGeneration = 0
   let driveGeneration = 0
+  let autoExportVaultGeneration = 0
+  let convexUrlGeneration = 0
   let draftGeneration = 0
   let sourceConsoleGeneration = 0
   let activeSourceConsole:
     | { readonly generation: number; readonly operation: SourceConsoleOperation }
     | undefined
   let hasLocalDriveClientId = false
+  let hasLocalAutoExportVault = false
   let hasLocalConvexUrl = false
   const listeners = new Set<(snapshot: NotebookWorkspaceSnapshot) => void>()
 
@@ -349,14 +356,20 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
    * value can only ever be pasted.
    */
   function preserveLocalDrafts(settings: PorterSettings): DeepReadonly<PorterSettings> {
-    if (!hasLocalDriveClientId && !hasLocalConvexUrl) return copySettings(settings)
+    if (!hasLocalDriveClientId && !hasLocalConvexUrl && !hasLocalAutoExportVault) {
+      return copySettings(settings)
+    }
     const { driveClientId: _driveClientId, convexUrl: _convexUrl, ...rest } = settings
     const driveClientId = hasLocalDriveClientId
       ? state.settings.driveClientId
       : settings.driveClientId
     const convexUrl = hasLocalConvexUrl ? state.settings.convexUrl : settings.convexUrl
+    const autoExportVault = hasLocalAutoExportVault
+      ? state.settings.autoExportVault
+      : settings.autoExportVault
     return copySettings({
       ...rest,
+      autoExportVault,
       ...(driveClientId !== undefined ? { driveClientId } : {}),
       ...(convexUrl !== undefined ? { convexUrl } : {}),
     })
@@ -745,33 +758,50 @@ export function makeNotebookWorkspace(): NotebookWorkspace {
         )
       }),
     updateAutoExportVault: (autoExportVault) =>
-      Effect.gen(function* () {
-        // Optimistic: reflect the toggle immediately, then let the persisted
-        // settings round-trip be the source of truth. Reuses the drive-client-id
-        // preservation so a locally-typed, not-yet-saved Drive id survives.
+      Effect.suspend(() => {
+        // Optimistic: reflect the toggle immediately, then reconcile only this
+        // field when the latest write lands so an out-of-order reply cannot
+        // stomp an intervening switchAccount or newer toggle.
+        autoExportVaultGeneration += 1
+        const generation = autoExportVaultGeneration
+        hasLocalAutoExportVault = true
         patch({ settings: { ...state.settings, autoExportVault } })
-        const client = yield* PorterClient
-        const result = yield* Effect.result(
-          client.request({ type: 'porter/update-settings', patch: { autoExportVault } }),
-        )
-        if (Result.isSuccess(result)) {
-          patch({ settings: preserveLocalDrafts(result.success.settings) })
-        }
+        return Effect.gen(function* () {
+          const client = yield* PorterClient
+          const result = yield* Effect.result(
+            client.request({ type: 'porter/update-settings', patch: { autoExportVault } }),
+          )
+          if (generation !== autoExportVaultGeneration) return
+          if (Result.isSuccess(result)) {
+            patch({
+              settings: {
+                ...state.settings,
+                autoExportVault: result.success.settings.autoExportVault,
+              },
+            })
+          }
+        })
       }),
     updateConvexUrl: (convexUrl) =>
-      Effect.gen(function* () {
+      Effect.suspend(() => {
         // Optimistic like the vault toggle, except the typed value also becomes a
         // local draft: the server clears any empty or non-https URL, so letting the
         // round-trip win outright would wipe the input on every keystroke.
+        convexUrlGeneration += 1
+        const generation = convexUrlGeneration
         hasLocalConvexUrl = true
         patch({ settings: { ...state.settings, convexUrl } })
-        const client = yield* PorterClient
-        const result = yield* Effect.result(
-          client.request({ type: 'porter/update-settings', patch: { convexUrl } }),
-        )
-        if (Result.isSuccess(result)) {
-          patch({ settings: preserveLocalDrafts(result.success.settings) })
-        }
+        return Effect.gen(function* () {
+          const client = yield* PorterClient
+          const result = yield* Effect.result(
+            client.request({ type: 'porter/update-settings', patch: { convexUrl } }),
+          )
+          if (generation !== convexUrlGeneration) return
+          if (Result.isSuccess(result)) {
+            const { convexUrl: _convexUrl, ...rest } = state.settings
+            patch({ settings: { ...rest, convexUrl } })
+          }
+        })
       }),
     scanSourceConsole: () =>
       runSourceConsole(

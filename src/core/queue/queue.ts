@@ -1,4 +1,4 @@
-import { notebookTargetKey, sameNotebookTarget, type NotebookTarget } from '../accounts/ownership'
+import { notebookTargetKey, sameNotebookTarget, type NotebookTarget } from '../accounts/target'
 import type { IngestUnit } from '../ingest/units'
 
 export type QueueStatus = 'queued' | 'retrying' | 'inFlight' | 'failed' | 'uncertain' | 'blocked'

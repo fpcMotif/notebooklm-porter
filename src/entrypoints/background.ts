@@ -25,7 +25,8 @@ import {
   type OmniboxSuggestion,
 } from '../core/omnibox/omnibox'
 import { drainQueue } from '../core/queue/drain'
-import { QUEUE_ALARM, QUEUE_STORAGE_KEY, queueCounts, type QueueState } from '../core/queue/queue'
+import { QUEUE_ALARM, QUEUE_STORAGE_KEY, queueCounts } from '../core/queue/queue'
+import { decodeStoredQueue } from '../core/queue/store'
 import {
   domainsForMessage,
   handlePorterMessage,
@@ -47,7 +48,7 @@ const NOTEBOOKLM_URL = 'https://notebooklm.google.com/'
 /** Reads the durable queue straight from storage — cheap enough for a badge refresh. */
 async function readQueueBadgeCounts(): Promise<BadgeQueueCounts> {
   const got = await browser.storage.local.get(QUEUE_STORAGE_KEY)
-  const state = got[QUEUE_STORAGE_KEY] as QueueState | undefined
+  const state = decodeStoredQueue(got[QUEUE_STORAGE_KEY])
   return state === undefined ? { queued: 0, failed: 0 } : queueCounts(state)
 }
 
@@ -117,7 +118,7 @@ async function openNotebookLmOrPopup(): Promise<void> {
  * return type doesn't narrow to one message's reply from a single call site.
  * This in-process dispatch (the command + omnibox capture paths, which never
  * go through `runtime.sendMessage`) narrows it back with one documented
- * cast — the same trick the popup↔background wire uses in fx/layers.ts.
+ * cast — the same trick the popup↔background wire uses in fx/layers-popup.ts.
  */
 function dispatchCaptureUrl(
   msg: Extract<PorterMessage, { type: 'porter/capture-url' }>,

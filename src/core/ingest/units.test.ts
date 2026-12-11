@@ -362,6 +362,103 @@ Body`
     expect(contentHashForIngest(first)).toBe(contentHashForIngest(later))
     expect(contentHashForIngest(`${later}\nChanged`)).not.toBe(contentHashForIngest(later))
   })
+
+  it('produces identical unit id and contentHash for standalone video and playlist video so ledger dedups the second', () => {
+    const videoId = 'jjjjjjjjjjj'
+    const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`
+    const standalone = makeVideoDoc({
+      id: `youtube:${videoId}`,
+      canonicalUrl,
+      title: 'Standalone video',
+      markdown: '# Standalone video',
+    })
+    const playlist = makePlaylistDoc({
+      id: 'youtube:PL123',
+      playlistVideos: [{ videoId, url: canonicalUrl, title: 'Playlist video', index: 1 }],
+    })
+
+    const standaloneUnit = planIngestUnits(standalone)[0]
+    const playlistVideoUnit = planIngestUnits(playlist)[1]
+    if (standaloneUnit === undefined || playlistVideoUnit === undefined) {
+      throw new Error('Expected video units for both standalone and playlist captures')
+    }
+
+    expect(playlistVideoUnit.id).toBe(standaloneUnit.id)
+    expect(playlistVideoUnit.contentHash).toBe(standaloneUnit.contentHash)
+
+    const ledger = recordSynced({}, target, [
+      {
+        id: standaloneUnit.id,
+        contentHash: standaloneUnit.contentHash,
+        now: '2026-07-11T00:00:00.000Z',
+      },
+    ])
+
+    expect(
+      diffAgainstLedger(ledger, target, [
+        { id: playlistVideoUnit.id, contentHash: playlistVideoUnit.contentHash },
+      ]),
+    ).toEqual({ fresh: [], changed: [], unchanged: [`youtube:${videoId}`] })
+  })
+
+  it('keeps the first transcript snapshot when videoDocs contains duplicates for the same videoId', () => {
+    const videoId = 'kkkkkkkkkkk'
+    const doc = makePlaylistDoc({
+      id: 'youtube:PL123',
+      playlistVideos: [{ videoId, url: 'ignored', title: 'Duplicate snapshot video', index: 1 }],
+      videoDocs: [
+        {
+          videoId,
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          title: 'First snapshot',
+          markdown: '# First snapshot\n\nFirst transcript body',
+        },
+        {
+          videoId,
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          title: 'Second snapshot',
+          markdown: '# Second snapshot\n\nSecond transcript body',
+        },
+      ],
+    })
+
+    expect(planIngestUnits(doc)).toMatchObject([
+      { kind: 'text', id: 'youtube:PL123:toc' },
+      {
+        kind: 'text',
+        id: `youtube:${videoId}`,
+        title: 'First snapshot',
+        markdown: '# First snapshot\n\nFirst transcript body',
+      },
+    ])
+  })
+
+  it('produces no ingest unit for an orphan transcript snapshot absent from playlistVideos', () => {
+    const doc = makePlaylistDoc({
+      id: 'youtube:PL123',
+      playlistVideos: [{ videoId: 'lllllllllll', url: 'ignored', title: 'Listed video', index: 1 }],
+      videoDocs: [
+        {
+          videoId: 'orphan12345',
+          url: 'https://www.youtube.com/watch?v=orphan12345',
+          title: 'Orphan transcript',
+          markdown: '# Orphan transcript\n\nShould not be ingested',
+        },
+      ],
+    })
+
+    const units = planIngestUnits(doc)
+    expect(units).toHaveLength(2)
+    expect(units).toMatchObject([
+      { kind: 'text', id: 'youtube:PL123:toc' },
+      {
+        kind: 'youtube',
+        id: 'youtube:lllllllllll',
+        url: 'https://www.youtube.com/watch?v=lllllllllll',
+      },
+    ])
+    expect(units.some((unit) => unit.id === 'youtube:orphan12345')).toBe(false)
+  })
 })
 
 // Characterisation: hex values below were computed by running

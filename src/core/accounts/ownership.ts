@@ -4,37 +4,22 @@ import { IpcError, NotLoggedIn } from '../fx/errors'
 import type { DebugLog, Http } from '../fx/services'
 import { fetchSession, listNotebooks, type NblmSession } from '../ingest/rpc/client'
 
-interface AccountBindingSettingsSnapshot {
-  readonly nblmAuthuser: number
-  readonly accounts: readonly {
-    readonly authuser: number
-    readonly email: string
-  }[]
-}
+import type { NotebookLmAccountBinding, NotebookTarget } from './target'
+
+export {
+  accountBindingFor,
+  notebookTargetFor,
+  notebookTargetKey,
+  sameAccountBinding,
+  sameNotebookTarget,
+  type NotebookLmAccountBinding,
+  type NotebookTarget,
+} from './target'
 
 export interface AuthenticatedNotebookLmAccount {
   readonly authuser: number
   readonly email: string
   readonly session: NblmSession
-}
-
-export interface NotebookLmAccountBinding {
-  readonly authuser: number
-  readonly accountEmail: string
-}
-
-export interface NotebookTarget extends NotebookLmAccountBinding {
-  readonly notebookId: string
-}
-
-/** Canonical, collision-safe scope for durable work owned by one notebook target. */
-export function notebookTargetKey(target: NotebookTarget): string {
-  return JSON.stringify([
-    'notebook-target:v1',
-    target.authuser,
-    target.accountEmail,
-    target.notebookId,
-  ])
 }
 
 export interface VerifiedNotebookTarget {
@@ -46,39 +31,6 @@ export type BoundAccountAuthentication =
   | { readonly status: 'authenticated'; readonly account: AuthenticatedNotebookLmAccount }
   | { readonly status: 'account-changed' }
 
-/** Snapshots the observed identity for the active positional slot. */
-export function accountBindingFor(
-  settings: AccountBindingSettingsSnapshot,
-): NotebookLmAccountBinding | undefined {
-  const account = settings.accounts.find(
-    (candidate) => candidate.authuser === settings.nblmAuthuser,
-  )
-  return account === undefined || account.email.trim() === ''
-    ? undefined
-    : { authuser: settings.nblmAuthuser, accountEmail: account.email }
-}
-
-/** Snapshots one concrete notebook under the active observed identity. */
-export function notebookTargetFor(
-  settings: AccountBindingSettingsSnapshot,
-  notebookId: string,
-): NotebookTarget | undefined {
-  if (notebookId === '') return undefined
-  const binding = accountBindingFor(settings)
-  return binding === undefined ? undefined : { ...binding, notebookId }
-}
-
-export function sameAccountBinding(
-  left: NotebookLmAccountBinding,
-  right: NotebookLmAccountBinding,
-): boolean {
-  return left.authuser === right.authuser && left.accountEmail === right.accountEmail
-}
-
-export function sameNotebookTarget(left: NotebookTarget, right: NotebookTarget): boolean {
-  return notebookTargetKey(left) === notebookTargetKey(right)
-}
-
 /** Re-authenticates an immutable stored binding without consulting current selection. */
 export function authenticateBoundAccount(
   binding: NotebookLmAccountBinding,
@@ -88,8 +40,15 @@ export function authenticateBoundAccount(
   Http | DebugLog
 > {
   return Effect.gen(function* () {
+    if (binding.accountEmail.trim() === '') {
+      return { status: 'account-changed' }
+    }
     const session = yield* fetchSession(binding.authuser)
-    if (session.email === undefined || session.email !== binding.accountEmail) {
+    if (
+      session.email === undefined ||
+      session.email.trim() === '' ||
+      session.email !== binding.accountEmail
+    ) {
       return { status: 'account-changed' }
     }
     return {
@@ -112,6 +71,11 @@ export function verifyNotebookTarget(
   Http | DebugLog
 > {
   return Effect.gen(function* () {
+    if (target.notebookId.trim() === '') {
+      return yield* Effect.fail(
+        new IpcError({ reason: 'Choose a notebook from the current account' }),
+      )
+    }
     const authentication = yield* authenticateBoundAccount(target)
     if (authentication.status === 'account-changed') {
       return yield* Effect.fail(new NotLoggedIn({ authuser: target.authuser }))

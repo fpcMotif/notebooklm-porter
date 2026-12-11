@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appendEntry, filterDebugEntries, redact, type DebugEntry } from './debug'
+import { appendEntry, decodeDebugRing, filterDebugEntries, redact, type DebugEntry } from './debug'
 
 function entry(msg: string): DebugEntry {
   return { t: '2026-07-06T00:00:00.000Z', scope: 'test', msg }
@@ -169,5 +169,58 @@ describe('filterDebugEntries', () => {
 
   it('applies the level filter before the query filter', () => {
     expect(filterDebugEntries(entries, 'run-42', 'error')).toEqual([])
+  })
+})
+
+describe('decodeDebugRing', () => {
+  it.each([undefined, null, 'corrupt', 42, { t: 'now', scope: 's', msg: 'm' }])(
+    'defaults non-array storage (%s) to an empty ring',
+    (stored) => {
+      expect(decodeDebugRing(stored)).toEqual([])
+    },
+  )
+
+  it('decodes valid entries, clones them, and drops malformed sibling entries', () => {
+    const valid = {
+      t: '2026-07-06T00:00:01.000Z',
+      scope: 'queue',
+      msg: 'sent',
+      level: 'warn' as const,
+      elapsedMs: 12,
+      run: 'run-1',
+      data: { ok: true },
+      extra: 'ignored',
+    }
+    const inherited = Object.create({
+      t: '2026-07-06T00:00:00.000Z',
+      scope: 'proto',
+      msg: 'bad',
+    }) as unknown
+
+    const decoded = decodeDebugRing([
+      valid,
+      { t: '2026-07-06T00:00:02.000Z', scope: 'bg', msg: 'minimal' },
+      null,
+      'oops',
+      { t: 123, scope: 'bg', msg: 'bad-time' },
+      { t: '2026-07-06T00:00:03.000Z', scope: 'bg', msg: 'bad-level', level: 'fatal' },
+      { t: '2026-07-06T00:00:04.000Z', scope: 'bg', msg: 'bad-ms', elapsedMs: Number.NaN },
+      { t: '2026-07-06T00:00:05.000Z', scope: 'bg', msg: 'bad-run', run: 9 },
+      inherited,
+    ])
+
+    expect(decoded).toEqual([
+      {
+        t: '2026-07-06T00:00:01.000Z',
+        scope: 'queue',
+        msg: 'sent',
+        level: 'warn',
+        elapsedMs: 12,
+        run: 'run-1',
+        data: { ok: true },
+      },
+      { t: '2026-07-06T00:00:02.000Z', scope: 'bg', msg: 'minimal' },
+    ])
+    expect(decoded[0]).not.toBe(valid)
   })
 })
