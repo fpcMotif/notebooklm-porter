@@ -9,7 +9,14 @@ import {
   RpcRefused,
 } from '../../fx/errors'
 import { debugLogTest, httpHandlerTest } from '../../fx/testing'
-import { addTextSource, createNotebook, deleteSource, fetchSession, rpcCall } from './client'
+import {
+  addTextSource,
+  addYoutubeSource,
+  createNotebook,
+  deleteSource,
+  fetchSession,
+  rpcCall,
+} from './client'
 import { RPC_IDS } from './protocol'
 
 const NoopDebugLive = debugLogTest()
@@ -96,7 +103,9 @@ describe('rpcCall', () => {
         }),
         NoopDebugLive,
       )
-      const result = yield* rpcCall(RPC_IDS.addSource, {}, session, 0).pipe(Effect.provide(layer))
+      const result = yield* rpcCall(RPC_IDS.addSource, {}, session, 0, undefined, {
+        retry: true,
+      }).pipe(Effect.provide(layer))
       assert.deepStrictEqual(result, { ok: true })
       assert.strictEqual(calls, 2)
     }),
@@ -117,6 +126,28 @@ describe('rpcCall', () => {
       )
 
       assert.isTrue(Result.isFailure(result))
+      assert.strictEqual(calls, 1)
+    }),
+  )
+
+  it.live('never retries an addYoutubeSource mutation after an ambiguous 500', () =>
+    Effect.gen(function* () {
+      let calls = 0
+      const layer = Layer.mergeAll(
+        httpHandlerTest(() => {
+          calls += 1
+          return Effect.fail(new HttpStatusError({ url: 'u', status: 500 }))
+        }),
+        NoopDebugLive,
+      )
+      const result = yield* Effect.result(
+        addYoutubeSource('nb-1', 'https://www.youtube.com/watch?v=abcdefghijk', session, 0).pipe(
+          Effect.provide(layer),
+        ),
+      )
+
+      assert.isTrue(Result.isFailure(result))
+      if (Result.isFailure(result)) assert.instanceOf(result.failure, HttpStatusError)
       assert.strictEqual(calls, 1)
     }),
   )
@@ -148,7 +179,9 @@ describe('rpcCall', () => {
         NoopDebugLive,
       )
       const result = yield* Effect.result(
-        rpcCall(RPC_IDS.addSource, {}, session, 0).pipe(Effect.provide(layer)),
+        rpcCall(RPC_IDS.addSource, {}, session, 0, undefined, { retry: true }).pipe(
+          Effect.provide(layer),
+        ),
       )
       assert.isTrue(Result.isFailure(result))
       if (Result.isFailure(result)) {
@@ -166,7 +199,9 @@ describe('rpcCall', () => {
         httpHandlerTest(() => Effect.succeed(text)),
         NoopDebugLive,
       )
-      const result = yield* rpcCall(RPC_IDS.addSource, {}, session, 0).pipe(Effect.provide(layer))
+      const result = yield* rpcCall(RPC_IDS.addSource, {}, session, 0, undefined, {
+        retry: true,
+      }).pipe(Effect.provide(layer))
       assert.isNull(result)
     }),
   )
@@ -202,7 +237,9 @@ describe('rpcCall', () => {
         NoopDebugLive,
       )
       const result = yield* Effect.result(
-        rpcCall(RPC_IDS.addSource, {}, session, 0).pipe(Effect.provide(layer)),
+        rpcCall(RPC_IDS.addSource, {}, session, 0, undefined, { retry: true }).pipe(
+          Effect.provide(layer),
+        ),
       )
       assert.isTrue(Result.isFailure(result))
       if (Result.isFailure(result)) {
@@ -223,7 +260,9 @@ describe('rpcCall', () => {
         NoopDebugLive,
       )
       const result = yield* Effect.result(
-        rpcCall(RPC_IDS.addSource, {}, session, 0).pipe(Effect.provide(layer)),
+        rpcCall(RPC_IDS.addSource, {}, session, 0, undefined, { retry: true }).pipe(
+          Effect.provide(layer),
+        ),
       )
       assert.isTrue(Result.isFailure(result))
       assert.strictEqual(calls, 1)

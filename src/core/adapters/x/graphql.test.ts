@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  X_GRAPHQL_TEE_MAX_BODY_CHARS,
   createXThreadEvidence,
   isGraphqlTeeEventDetail,
   isXThreadGraphqlUrl,
@@ -491,5 +492,26 @@ describe('X GraphQL tee contracts', () => {
     const dom = [rawTweet('1000', 'DOM floor')]
     expect(evidence.resolve('1000', dom)).toEqual(dom)
     expect(evidence.resolve('2000', [rawTweet('2000', 'DOM')])[0]?.text).toBe('Graph text 1000')
+  })
+
+  it('rejects payloads larger than X_GRAPHQL_TEE_MAX_BODY_CHARS', () => {
+    const url = 'https://x.com/i/api/graphql/id/TweetDetail'
+    expect(isGraphqlTeeEventDetail({ url, body: ' '.repeat(X_GRAPHQL_TEE_MAX_BODY_CHARS) })).toBe(
+      true,
+    )
+    expect(
+      isGraphqlTeeEventDetail({ url, body: ' '.repeat(X_GRAPHQL_TEE_MAX_BODY_CHARS + 1) }),
+    ).toBe(false)
+
+    const validJson = JSON.stringify({ data: { result: root } })
+    const oversizedJson =
+      ' '.repeat(X_GRAPHQL_TEE_MAX_BODY_CHARS + 1 - validJson.length) + validJson
+    expect(oversizedJson).toHaveLength(X_GRAPHQL_TEE_MAX_BODY_CHARS + 1)
+    expect(isGraphqlTeeEventDetail({ url, body: oversizedJson })).toBe(false)
+
+    const evidence = createXThreadEvidence()
+    evidence.observe({ url, body: oversizedJson })
+    const dom = [rawTweet('1000', 'DOM floor')]
+    expect(evidence.resolve('1000', dom)).toEqual(dom)
   })
 })

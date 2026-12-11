@@ -8,7 +8,7 @@ export interface KvSlot<T> {
 }
 
 /**
- * One storage slot: a key, an empty-state constructor, and an optional
+ * One storage slot: a key, an empty-state constructor, and a required
  * decode that owns validation and legacy migration. decode receives the
  * raw stored value and returns the domain state, or undefined to fall
  * back to empty() (the rejected-shape path every store hand-rolled).
@@ -16,7 +16,7 @@ export interface KvSlot<T> {
 export function kvSlot<T>(
   key: string,
   empty: () => T,
-  decode?: (stored: unknown) => T | undefined,
+  decode: (stored: unknown) => T | undefined,
 ): KvSlot<T> {
   return {
     load: () =>
@@ -24,7 +24,6 @@ export function kvSlot<T>(
         const kv = yield* Kv
         const stored = yield* kv.get<unknown>(key)
         if (stored === undefined) return empty()
-        if (decode === undefined) return stored as T
         return decode(stored) ?? empty()
       }),
     save: (value) =>

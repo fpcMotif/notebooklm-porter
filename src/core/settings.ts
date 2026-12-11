@@ -2,6 +2,7 @@ import { Effect } from 'effect'
 import { isValidConvexUrl, normalizeConvexUrl } from './convex/api'
 import type { NblmAccount } from './accounts/parse'
 import type { StorageError } from './fx/errors'
+import { isRecord } from './fx/guards'
 import { kvSlot } from './fx/kv-slot'
 import { Kv } from './fx/services'
 import { isSiteId, type SiteId } from './model/types'
@@ -50,20 +51,18 @@ export const DEFAULT_SETTINGS: PorterSettings = {
   autoExportVault: false,
 }
 
-const SETTING_KEYS = new Set<keyof PorterSettings>([
-  'nblmAuthuser',
-  'accounts',
-  'notebookTargets',
-  'autoExportVault',
-  'driveClientId',
-  'convexUrl',
-])
+type PatchableSettingKey = Exclude<keyof PorterSettings, 'stickyRoutes'>
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
+const PATCHABLE_SETTING_KEYS: Record<PatchableSettingKey, true> = {
+  nblmAuthuser: true,
+  accounts: true,
+  notebookTargets: true,
+  autoExportVault: true,
+  driveClientId: true,
+  convexUrl: true,
 }
+
+const SETTING_KEYS = new Set<string>(Object.keys(PATCHABLE_SETTING_KEYS))
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
   return Reflect.ownKeys(value).every((key) => typeof key === 'string' && allowed.includes(key))
@@ -123,13 +122,21 @@ function decodeNotebookTargets(value: unknown, strict: boolean): NotebookTargets
 
 function decodeStickyTarget(value: unknown): StickyTarget | undefined {
   if (!isRecord(value)) return undefined
+  if (
+    !Object.hasOwn(value, 'notebookId') ||
+    !Object.hasOwn(value, 'authuser') ||
+    !Object.hasOwn(value, 'updatedAt')
+  ) {
+    return undefined
+  }
   const authuser = decodeAuthuser(value.authuser)
   if (
     authuser === undefined ||
     typeof value.notebookId !== 'string' ||
     !value.notebookId.trim() ||
     typeof value.updatedAt !== 'string' ||
-    !value.updatedAt.trim()
+    !value.updatedAt.trim() ||
+    !Number.isFinite(Date.parse(value.updatedAt))
   )
     return undefined
   return { notebookId: value.notebookId, authuser, updatedAt: value.updatedAt }
@@ -160,9 +167,7 @@ function emptySettings(): PorterSettings {
 export function decodeSettingsPatch(value: unknown): SettingsPatch | undefined {
   if (
     !isRecord(value) ||
-    !Reflect.ownKeys(value).every(
-      (key) => typeof key === 'string' && SETTING_KEYS.has(key as keyof PorterSettings),
-    )
+    !Reflect.ownKeys(value).every((key) => typeof key === 'string' && SETTING_KEYS.has(key))
   )
     return undefined
 
@@ -294,7 +299,7 @@ export function updateSettings(
 ): Effect.Effect<PorterSettings, StorageError, Kv> {
   return Effect.gen(function* () {
     const current = yield* getSettings()
-    const next: PorterSettings = { ...current, ...patch }
+    const next = decodeStoredSettings({ ...current, ...patch })
     // convexUrl is validated on write: an empty or non-https value clears it.
     if ('convexUrl' in patch) {
       const cleaned = sanitizeConvexUrl(patch.convexUrl)

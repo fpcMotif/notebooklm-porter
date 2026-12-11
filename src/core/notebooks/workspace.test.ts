@@ -99,7 +99,16 @@ describe('notebook workspace', () => {
 
   it('copies nested reply state before exposing a deeply readonly snapshot', async () => {
     const workspace = makeNotebookWorkspace()
-    const replySettings = settings({ notebookTargets: { reddit: notebookA.id } })
+    const replySettings = settings({
+      notebookTargets: { reddit: notebookA.id },
+      stickyRoutes: {
+        reddit: {
+          notebookId: notebookA.id,
+          authuser: 0,
+          updatedAt: '2026-07-11T00:00:00.000Z',
+        },
+      },
+    })
     const replyNotebooks = [{ ...notebookA }]
     const layer = porterClientTest({
       'porter/get-settings': () => ({ ok: true, settings: replySettings }),
@@ -109,10 +118,12 @@ describe('notebook workspace', () => {
 
     replySettings.accounts[0]!.email = 'mutated@example.com'
     replySettings.notebookTargets.reddit = 'mutated'
+    replySettings.stickyRoutes.reddit!.notebookId = 'mutated'
     replyNotebooks[0]!.title = 'Mutated'
 
     expect(workspace.snapshot().settings.accounts[0]?.email).toBe(account0.email)
     expect(workspace.snapshot().settings.notebookTargets.reddit).toBe(notebookA.id)
+    expect(workspace.snapshot().settings.stickyRoutes.reddit?.notebookId).toBe(notebookA.id)
     expect(workspace.snapshot().notebooks[0]?.title).toBe(notebookA.title)
   })
 
@@ -674,6 +685,122 @@ describe('notebook workspace', () => {
     await Effect.runPromise(workspace.updateConvexUrl('https:').pipe(Effect.provide(layer)))
 
     expect(workspace.snapshot().settings.convexUrl).toBe('https:')
+  })
+
+  it('keeps the latest autoExportVault toggle when replies arrive out of order', async () => {
+    const workspace = makeNotebookWorkspace()
+    const first = deferred<{ settings: PorterSettings }>()
+    const firstStarted = deferred<void>()
+    let updates = 0
+    const layer = dynamicClient((msg) => {
+      if (msg.type !== 'porter/update-settings') return unexpected(msg)
+      updates += 1
+      if (updates === 1) {
+        firstStarted.resolve()
+        return Effect.promise(() => first.promise)
+      }
+      return Effect.succeed({ settings: settings({ autoExportVault: false }) })
+    })
+
+    const firstToggle = Effect.runPromise(
+      workspace.updateAutoExportVault(true).pipe(Effect.provide(layer)),
+    )
+    await firstStarted.promise
+    await Effect.runPromise(workspace.updateAutoExportVault(false).pipe(Effect.provide(layer)))
+    first.resolve({ settings: settings({ autoExportVault: true }) })
+    await firstToggle
+
+    expect(workspace.snapshot().settings.autoExportVault).toBe(false)
+  })
+
+  it('does not let an in-flight autoExportVault reply stomp an intervening switchAccount', async () => {
+    const workspace = makeNotebookWorkspace()
+    const toggle = deferred<{ settings: PorterSettings }>()
+    const toggleStarted = deferred<void>()
+    const toggleLayer = dynamicClient((msg) => {
+      if (msg.type !== 'porter/update-settings') return unexpected(msg)
+      toggleStarted.resolve()
+      return Effect.promise(() => toggle.promise)
+    })
+
+    const toggling = Effect.runPromise(
+      workspace.updateAutoExportVault(true).pipe(Effect.provide(toggleLayer)),
+    )
+    await toggleStarted.promise
+
+    const switched = settings({ nblmAuthuser: 1, autoExportVault: false })
+    const switchLayer = porterClientTest({
+      'porter/update-settings': () => ({ ok: true, settings: switched }),
+      'porter/list-notebooks': () => ({ ok: true, notebooks: [notebookB] }),
+    })
+    await Effect.runPromise(workspace.switchAccount(1).pipe(Effect.provide(switchLayer)))
+    toggle.resolve({ settings: settings({ nblmAuthuser: 0, autoExportVault: true }) })
+    await toggling
+
+    expect(workspace.snapshot().settings.nblmAuthuser).toBe(1)
+    expect(workspace.snapshot().settings.autoExportVault).toBe(true)
+    expect(workspace.snapshot().notebooks).toEqual([notebookB])
+  })
+
+  it('keeps the latest Convex URL edit when replies arrive out of order', async () => {
+    const workspace = makeNotebookWorkspace()
+    const first = deferred<{ settings: PorterSettings }>()
+    const firstStarted = deferred<void>()
+    let updates = 0
+    const layer = dynamicClient((msg) => {
+      if (msg.type !== 'porter/update-settings') return unexpected(msg)
+      updates += 1
+      if (updates === 1) {
+        firstStarted.resolve()
+        return Effect.promise(() => first.promise)
+      }
+      return Effect.succeed({
+        settings: settings({ convexUrl: 'https://new.convex.cloud' }),
+      })
+    })
+
+    const firstEdit = Effect.runPromise(
+      workspace.updateConvexUrl('https://old.convex.cloud').pipe(Effect.provide(layer)),
+    )
+    await firstStarted.promise
+    await Effect.runPromise(
+      workspace.updateConvexUrl('https://new.convex.cloud').pipe(Effect.provide(layer)),
+    )
+    first.resolve({ settings: settings({ convexUrl: 'https://old.convex.cloud' }) })
+    await firstEdit
+
+    expect(workspace.snapshot().settings.convexUrl).toBe('https://new.convex.cloud')
+  })
+
+  it('does not let an in-flight Convex URL reply stomp an intervening switchAccount', async () => {
+    const workspace = makeNotebookWorkspace()
+    const edit = deferred<{ settings: PorterSettings }>()
+    const editStarted = deferred<void>()
+    const editLayer = dynamicClient((msg) => {
+      if (msg.type !== 'porter/update-settings') return unexpected(msg)
+      editStarted.resolve()
+      return Effect.promise(() => edit.promise)
+    })
+
+    const editing = Effect.runPromise(
+      workspace.updateConvexUrl('https://demo.convex.cloud').pipe(Effect.provide(editLayer)),
+    )
+    await editStarted.promise
+
+    const switched = settings({ nblmAuthuser: 1 })
+    const switchLayer = porterClientTest({
+      'porter/update-settings': () => ({ ok: true, settings: switched }),
+      'porter/list-notebooks': () => ({ ok: true, notebooks: [notebookB] }),
+    })
+    await Effect.runPromise(workspace.switchAccount(1).pipe(Effect.provide(switchLayer)))
+    edit.resolve({
+      settings: settings({ nblmAuthuser: 0, convexUrl: 'https://demo.convex.cloud' }),
+    })
+    await editing
+
+    expect(workspace.snapshot().settings.nblmAuthuser).toBe(1)
+    expect(workspace.snapshot().settings.convexUrl).toBe('https://demo.convex.cloud')
+    expect(workspace.snapshot().notebooks).toEqual([notebookB])
   })
 
   it('does not let an older bootstrap overwrite a later Drive edit', async () => {

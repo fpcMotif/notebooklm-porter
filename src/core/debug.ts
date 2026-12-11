@@ -5,9 +5,9 @@
  * the popup can pull and copy. Redaction runs on every write — token VALUES
  * must never survive into storage.
  *
- * appendEntry/redact are pure and unit-tested. dbg/getDebugLog/clearDebugLog
- * are thin SW-side glue — untested, per CLAUDE.md (pure core vs entrypoint
- * glue split).
+ * Pure ring helpers (`appendEntry`, `redact`, `filterDebugEntries`,
+ * `decodeDebugRing`) are unit-tested; `dbg`, `getDebugLog`, and `clearDebugLog`
+ * are thin SW-side storage glue.
  */
 
 export type DebugLevel = 'info' | 'warn' | 'error'
@@ -99,6 +99,65 @@ export function filterDebugEntries(
   })
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+function isDebugLevel(value: unknown): value is DebugLevel {
+  return value === 'info' || value === 'warn' || value === 'error'
+}
+
+function decodeDebugEntry(value: unknown): DebugEntry | undefined {
+  if (!isPlainRecord(value)) return undefined
+  if (
+    !Object.hasOwn(value, 't') ||
+    typeof value.t !== 'string' ||
+    !Object.hasOwn(value, 'scope') ||
+    typeof value.scope !== 'string' ||
+    !Object.hasOwn(value, 'msg') ||
+    typeof value.msg !== 'string'
+  ) {
+    return undefined
+  }
+  if (Object.hasOwn(value, 'level') && value.level !== undefined && !isDebugLevel(value.level)) {
+    return undefined
+  }
+  if (
+    Object.hasOwn(value, 'elapsedMs') &&
+    value.elapsedMs !== undefined &&
+    (typeof value.elapsedMs !== 'number' || !Number.isFinite(value.elapsedMs))
+  ) {
+    return undefined
+  }
+  if (Object.hasOwn(value, 'run') && value.run !== undefined && typeof value.run !== 'string') {
+    return undefined
+  }
+  return {
+    t: value.t,
+    scope: value.scope,
+    msg: value.msg,
+    ...(Object.hasOwn(value, 'level') && isDebugLevel(value.level) ? { level: value.level } : {}),
+    ...(Object.hasOwn(value, 'elapsedMs') && typeof value.elapsedMs === 'number'
+      ? { elapsedMs: value.elapsedMs }
+      : {}),
+    ...(Object.hasOwn(value, 'run') && typeof value.run === 'string' ? { run: value.run } : {}),
+    ...(Object.hasOwn(value, 'data') && value.data !== undefined ? { data: value.data } : {}),
+  }
+}
+
+/** Decodes a persisted debug ring, dropping malformed entries and defaulting non-arrays to `[]`. */
+export function decodeDebugRing(value: unknown): DebugEntry[] {
+  if (!Array.isArray(value)) return []
+  const entries: DebugEntry[] = []
+  for (const item of value) {
+    const entry = decodeDebugEntry(item)
+    if (entry !== undefined) entries.push(entry)
+  }
+  return entries
+}
+
 function jsonSafe(value: unknown): unknown {
   try {
     return JSON.parse(JSON.stringify(value)) as unknown
@@ -143,7 +202,7 @@ export function dbg(scope: string, msg: string, data?: unknown, meta: DebugMeta 
   writeChain = writeChain
     .then(async () => {
       const got = await browser.storage.local.get(RING_KEY)
-      const ring = (got[RING_KEY] ?? []) as DebugEntry[]
+      const ring = decodeDebugRing(got[RING_KEY])
       return browser.storage.local.set({ [RING_KEY]: appendEntry(ring, entry, RING_CAP) })
     })
     .catch(() => {
@@ -153,7 +212,7 @@ export function dbg(scope: string, msg: string, data?: unknown, meta: DebugMeta 
 
 export async function getDebugLog(): Promise<DebugEntry[]> {
   const got = await browser.storage.local.get(RING_KEY)
-  return (got[RING_KEY] ?? []) as DebugEntry[]
+  return decodeDebugRing(got[RING_KEY])
 }
 
 export async function clearDebugLog(): Promise<void> {

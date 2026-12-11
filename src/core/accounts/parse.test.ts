@@ -50,6 +50,22 @@ describe('parseNblmHome', () => {
     expect('fSid' in result).toBe(false)
   })
 
+  it('ignores whitespace-only oPEP7c and falls back to a generic email when present', () => {
+    const html = `{"SNlM0e":"csrf-1","oPEP7c":"   ","account":"fallback@example.com"}`
+    expect(parseNblmHome(html)).toEqual({
+      loggedIn: true,
+      email: 'fallback@example.com',
+      csrfToken: 'csrf-1',
+    })
+  })
+
+  it('omits email when oPEP7c is whitespace-only and no generic email is present', () => {
+    const html = `{"SNlM0e":"csrf-1","oPEP7c":"   "}`
+    const result = parseNblmHome(html)
+    expect(result).toEqual({ loggedIn: true, csrfToken: 'csrf-1' })
+    expect('email' in result).toBe(false)
+  })
+
   it('handles garbage HTML without throwing', () => {
     const result = parseNblmHome(GARBAGE)
     expect(result).toEqual({ loggedIn: false })

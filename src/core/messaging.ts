@@ -1,10 +1,11 @@
 import { Context, Effect } from 'effect'
 import type { NblmAccount } from './accounts/parse'
-import type { NotebookLmAccountBinding, NotebookTarget } from './accounts/ownership'
+import type { NotebookLmAccountBinding, NotebookTarget } from './accounts/target'
 import type { CaptureOptions } from './adapters/types'
 import type { BackupOutcome } from './backup/client'
 import type { DebugEntry } from './debug'
 import { IpcError } from './fx/errors'
+import { isRecord } from './fx/guards'
 import type { DomDeliveryRequest } from './ingest/dom/contracts'
 import type { ConsoleScan } from './ingest/sources/console'
 import { decodeCapture } from './model/codec'
@@ -123,12 +124,6 @@ export function hasMessageType<T extends string>(value: unknown, type: T): boole
 
 type UnknownRecord = Record<string, unknown>
 
-function isRecord(value: unknown): value is UnknownRecord {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
-
 function decodeNonnegativeSafeInteger(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
@@ -198,108 +193,126 @@ export function decodeExtractResponse(value: unknown): ExtractResponse | undefin
     : undefined
 }
 
+type MessageDecoders = {
+  [K in PorterMessage['type']]: (
+    value: UnknownRecord,
+  ) => Extract<PorterMessage, { type: K }> | undefined
+}
+
+const PORTER_MESSAGE_DECODERS: MessageDecoders = {
+  'porter/detect': (value) =>
+    typeof value.url === 'string' ? { type: 'porter/detect', url: value.url } : undefined,
+  'porter/capture-url': (value) => {
+    const tabId = decodeNonnegativeSafeInteger(value.tabId)
+    const options = decodeOptionalCaptureOptions(value)
+    return typeof value.url === 'string' && tabId !== undefined && options !== null
+      ? {
+          type: 'porter/capture-url',
+          url: value.url,
+          tabId,
+          ...(options !== undefined ? { options } : {}),
+        }
+      : undefined
+  },
+  'porter/capture-page': (value) => {
+    const tabId = decodeNonnegativeSafeInteger(value.tabId)
+    return tabId === undefined ? undefined : { type: 'porter/capture-page', tabId }
+  },
+  'porter/capture-result': (value) => {
+    const capture = decodeCapture(value.capture)
+    return capture === undefined ? undefined : { type: 'porter/capture-result', capture }
+  },
+  'porter/list-docs': () => ({ type: 'porter/list-docs' }),
+  'porter/delete-doc': (value) =>
+    typeof value.docId === 'string' ? { type: 'porter/delete-doc', docId: value.docId } : undefined,
+  'porter/export': (value) => {
+    const docIds = decodeStringArray(value.docIds)
+    return docIds !== undefined && (value.format === 'markdown' || value.format === 'jsonl')
+      ? { type: 'porter/export', docIds, format: value.format }
+      : undefined
+  },
+  'porter/export-vault': (value) => {
+    const docIds = decodeStringArray(value.docIds)
+    return docIds === undefined ? undefined : { type: 'porter/export-vault', docIds }
+  },
+  'porter/queue-enqueue': (value) => {
+    const docIds = decodeStringArray(value.docIds)
+    const target = decodeNotebookTarget(value.target)
+    return docIds !== undefined && target !== undefined
+      ? { type: 'porter/queue-enqueue', docIds, target }
+      : undefined
+  },
+  'porter/queue-status': () => ({ type: 'porter/queue-status' }),
+  'porter/queue-retry': (value) => {
+    const jobIds = decodeStringArray(value.jobIds)
+    return jobIds === undefined ? undefined : { type: 'porter/queue-retry', jobIds }
+  },
+  'porter/watch-create': (value) => {
+    const target = decodeNotebookTarget(value.target)
+    return typeof value.docId === 'string' && target !== undefined
+      ? { type: 'porter/watch-create', docId: value.docId, target }
+      : undefined
+  },
+  'porter/watch-list': () => ({ type: 'porter/watch-list' }),
+  'porter/watch-remove': (value) =>
+    typeof value.watchId === 'string'
+      ? { type: 'porter/watch-remove', watchId: value.watchId }
+      : undefined,
+  'porter/list-notebooks': (value) => {
+    const account = decodeAccountBinding(value.account)
+    const forceRefresh = decodeOptionalForceRefresh(value)
+    return account !== undefined && forceRefresh !== null
+      ? {
+          type: 'porter/list-notebooks',
+          account,
+          ...(forceRefresh !== undefined ? { forceRefresh } : {}),
+        }
+      : undefined
+  },
+  'porter/create-notebook': (value) => {
+    const account = decodeAccountBinding(value.account)
+    return account !== undefined && typeof value.title === 'string'
+      ? { type: 'porter/create-notebook', account, title: value.title }
+      : undefined
+  },
+  'porter/nblm-scan-console': (value) => {
+    const target = decodeNotebookTarget(value.target)
+    return target === undefined ? undefined : { type: 'porter/nblm-scan-console', target }
+  },
+  'porter/nblm-dedupe': (value) => {
+    const target = decodeNotebookTarget(value.target)
+    return target === undefined ? undefined : { type: 'porter/nblm-dedupe', target }
+  },
+  'porter/nblm-retry-source': (value) => {
+    const target = decodeNotebookTarget(value.target)
+    return target !== undefined && typeof value.sourceId === 'string'
+      ? { type: 'porter/nblm-retry-source', target, sourceId: value.sourceId }
+      : undefined
+  },
+  'porter/accounts-refresh': () => ({ type: 'porter/accounts-refresh' }),
+  'porter/get-settings': () => ({ type: 'porter/get-settings' }),
+  'porter/update-settings': (value) => {
+    const patch = decodeSettingsPatch(value.patch)
+    return patch === undefined ? undefined : { type: 'porter/update-settings', patch }
+  },
+  'porter/backup-drive': (value) => {
+    const docIds = decodeStringArray(value.docIds)
+    return docIds === undefined ? undefined : { type: 'porter/backup-drive', docIds }
+  },
+  'porter/debug-log': () => ({ type: 'porter/debug-log' }),
+  'porter/debug-clear': () => ({ type: 'porter/debug-clear' }),
+}
+
+function isPorterMessageType(type: string): type is PorterMessage['type'] {
+  return Object.hasOwn(PORTER_MESSAGE_DECODERS, type)
+}
+
 /** Decodes a runtime message into a canonical, known protocol value. */
 export function decodePorterMessage(value: unknown): PorterMessage | undefined {
-  if (!isRecord(value) || typeof value.type !== 'string') return undefined
-
-  switch (value.type) {
-    case 'porter/detect':
-      return typeof value.url === 'string' ? { type: value.type, url: value.url } : undefined
-    case 'porter/capture-url': {
-      const tabId = decodeNonnegativeSafeInteger(value.tabId)
-      const options = decodeOptionalCaptureOptions(value)
-      return typeof value.url === 'string' && tabId !== undefined && options !== null
-        ? { type: value.type, url: value.url, tabId, ...(options !== undefined ? { options } : {}) }
-        : undefined
-    }
-    case 'porter/capture-page': {
-      const tabId = decodeNonnegativeSafeInteger(value.tabId)
-      return tabId === undefined ? undefined : { type: value.type, tabId }
-    }
-    case 'porter/capture-result': {
-      const capture = decodeCapture(value.capture)
-      return capture === undefined ? undefined : { type: value.type, capture }
-    }
-    case 'porter/list-docs':
-    case 'porter/queue-status':
-    case 'porter/watch-list':
-    case 'porter/accounts-refresh':
-    case 'porter/get-settings':
-    case 'porter/debug-log':
-    case 'porter/debug-clear':
-      return { type: value.type }
-    case 'porter/delete-doc':
-      return typeof value.docId === 'string' ? { type: value.type, docId: value.docId } : undefined
-    case 'porter/watch-remove':
-      return typeof value.watchId === 'string'
-        ? { type: value.type, watchId: value.watchId }
-        : undefined
-    case 'porter/export': {
-      const docIds = decodeStringArray(value.docIds)
-      return docIds !== undefined && (value.format === 'markdown' || value.format === 'jsonl')
-        ? { type: value.type, docIds, format: value.format }
-        : undefined
-    }
-    case 'porter/export-vault': {
-      const docIds = decodeStringArray(value.docIds)
-      return docIds === undefined ? undefined : { type: value.type, docIds }
-    }
-    case 'porter/queue-enqueue': {
-      const docIds = decodeStringArray(value.docIds)
-      const target = decodeNotebookTarget(value.target)
-      return docIds !== undefined && target !== undefined
-        ? { type: value.type, docIds, target }
-        : undefined
-    }
-    case 'porter/queue-retry': {
-      const jobIds = decodeStringArray(value.jobIds)
-      return jobIds === undefined ? undefined : { type: value.type, jobIds }
-    }
-    case 'porter/watch-create': {
-      const target = decodeNotebookTarget(value.target)
-      return typeof value.docId === 'string' && target !== undefined
-        ? { type: value.type, docId: value.docId, target }
-        : undefined
-    }
-    case 'porter/list-notebooks': {
-      const account = decodeAccountBinding(value.account)
-      const forceRefresh = decodeOptionalForceRefresh(value)
-      return account !== undefined && forceRefresh !== null
-        ? {
-            type: value.type,
-            account,
-            ...(forceRefresh !== undefined ? { forceRefresh } : {}),
-          }
-        : undefined
-    }
-    case 'porter/create-notebook': {
-      const account = decodeAccountBinding(value.account)
-      return account !== undefined && typeof value.title === 'string'
-        ? { type: value.type, account, title: value.title }
-        : undefined
-    }
-    case 'porter/nblm-scan-console':
-    case 'porter/nblm-dedupe': {
-      const target = decodeNotebookTarget(value.target)
-      return target === undefined ? undefined : { type: value.type, target }
-    }
-    case 'porter/nblm-retry-source': {
-      const target = decodeNotebookTarget(value.target)
-      return target !== undefined && typeof value.sourceId === 'string'
-        ? { type: value.type, target, sourceId: value.sourceId }
-        : undefined
-    }
-    case 'porter/update-settings': {
-      const patch = decodeSettingsPatch(value.patch)
-      return patch === undefined ? undefined : { type: value.type, patch }
-    }
-    case 'porter/backup-drive': {
-      const docIds = decodeStringArray(value.docIds)
-      return docIds === undefined ? undefined : { type: value.type, docIds }
-    }
-    default:
-      return undefined
+  if (!isRecord(value) || typeof value.type !== 'string' || !isPorterMessageType(value.type)) {
+    return undefined
   }
+  return PORTER_MESSAGE_DECODERS[value.type](value)
 }
 
 export interface PorterClientShape {
@@ -316,10 +329,16 @@ export class PorterClient extends Context.Service<PorterClient, PorterClientShap
 export function unwrapPorterReply<K extends PorterMessage['type']>(
   reply: PorterReply<K>,
 ): Effect.Effect<PorterResponseMap[K], IpcError> {
-  if (!reply.ok) {
-    return Effect.fail(new IpcError({ reason: reply.error }))
+  const raw: unknown = reply
+  if (!isRecord(raw) || typeof raw.ok !== 'boolean') {
+    return Effect.fail(new IpcError({ reason: 'Malformed reply from background' }))
   }
-  const { ok: _ok, ...payload } = reply
+  if (!raw.ok) {
+    const reason =
+      typeof raw.error === 'string' ? raw.error : 'Malformed error reply from background'
+    return Effect.fail(new IpcError({ reason }))
+  }
+  const { ok: _ok, ...payload } = raw
   // Documented cast: TS can't carry the `Omit<..., 'ok'>` shape through the
   // generic `K` back to `PorterResponseMap[K]` — this is the only remaining
   // cast on the popup↔background wire (the transport cast in PorterClientLive

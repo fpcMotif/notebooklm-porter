@@ -5,6 +5,7 @@
  * module-level application point the selector and RPC-id lookups consult.
  * Fetch, cache, and scheduling live in remote-profile-loader.ts.
  */
+import { isRecord } from '../fx/guards'
 import type { DomSelectorProfile } from './dom/selectors'
 import { RPC_IDS } from './rpc/protocol'
 
@@ -21,10 +22,6 @@ export interface RemoteProfile {
   minExtensionVersion: string
   selectors?: DomSelectorProfile
   rpcOverrides?: Partial<Record<RpcName, string>>
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isSelectorList(value: unknown): value is string[] {

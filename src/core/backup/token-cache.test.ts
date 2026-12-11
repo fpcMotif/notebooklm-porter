@@ -2,10 +2,38 @@ import { describe, expect, it } from 'vitest'
 import {
   CLEARED_TOKEN_CACHE,
   cacheFromAuthResult,
+  decodeCachedToken,
   isUnauthorizedStatus,
   shouldReuse,
   type CachedToken,
 } from './token-cache'
+
+describe('decodeCachedToken', () => {
+  it('decodes and clones a valid cached token while dropping extra fields', () => {
+    const raw = { accessToken: 'tok-1', expiresAt: 100_000, extra: true }
+    const decoded = decodeCachedToken(raw)
+    expect(decoded).toEqual({ accessToken: 'tok-1', expiresAt: 100_000 })
+    expect(decoded).not.toBe(raw)
+  })
+
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['primitive', 'tok-1'],
+    ['array', ['tok-1', 100_000]],
+    ['non-plain prototype', Object.create({ accessToken: 'tok-1', expiresAt: 100_000 })],
+    ['empty accessToken', { accessToken: '', expiresAt: 100_000 }],
+    ['whitespace accessToken', { accessToken: '   ', expiresAt: 100_000 }],
+    ['non-string accessToken', { accessToken: 123, expiresAt: 100_000 }],
+    ['NaN expiresAt', { accessToken: 'tok-1', expiresAt: Number.NaN }],
+    ['Infinity expiresAt', { accessToken: 'tok-1', expiresAt: Number.POSITIVE_INFINITY }],
+    ['-Infinity expiresAt', { accessToken: 'tok-1', expiresAt: Number.NEGATIVE_INFINITY }],
+    ['non-number expiresAt', { accessToken: 'tok-1', expiresAt: '100000' }],
+    ['cleared sentinel', CLEARED_TOKEN_CACHE],
+  ])('rejects %s', (_label, value) => {
+    expect(decodeCachedToken(value)).toBeUndefined()
+  })
+})
 
 describe('shouldReuse', () => {
   it('is false when there is no cached token', () => {
@@ -34,6 +62,17 @@ describe('shouldReuse', () => {
 
   it('is false for the cleared-cache sentinel at any realistic now', () => {
     expect(shouldReuse(CLEARED_TOKEN_CACHE, Date.now())).toBe(false)
+  })
+
+  it.each([
+    ['null', null],
+    ['primitive', 'tok'],
+    ['blank accessToken', { accessToken: '   ', expiresAt: 100_000 }],
+    ['Infinity expiresAt', { accessToken: 'tok', expiresAt: Number.POSITIVE_INFINITY }],
+    ['NaN expiresAt', { accessToken: 'tok', expiresAt: Number.NaN }],
+    ['non-plain prototype', Object.create({ accessToken: 'tok', expiresAt: 100_000 })],
+  ])('safely returns false on malformed %s input', (_label, malformed) => {
+    expect(shouldReuse(malformed as unknown as CachedToken, 1_000)).toBe(false)
   })
 })
 

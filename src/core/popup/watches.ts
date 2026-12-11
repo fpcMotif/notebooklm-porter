@@ -3,7 +3,7 @@ import {
   sameNotebookTarget,
   type NotebookLmAccountBinding,
   type NotebookTarget,
-} from '../accounts/ownership'
+} from '../accounts/target'
 import type { NotebookMeta } from '../notebooks/model'
 import type { WatchView } from '../watch/watch'
 

@@ -337,9 +337,10 @@ describe('loadLedger', () => {
     expect(ledger).toEqual({})
   })
 
-  it('returns a valid persisted ledger unchanged', async () => {
+  it('clones a valid persisted ledger instead of returning the stored reference', async () => {
+    const key = notebookTargetKey(target)
     const stored: Ledger = {
-      [notebookTargetKey(target)]: {
+      [key]: {
         'reddit:abc': { contentHash: 'h1', lastSynced: '2026-07-11T00:00:00.000Z' },
       },
     }
@@ -348,5 +349,34 @@ describe('loadLedger', () => {
     )
 
     expect(ledger).toEqual(stored)
+    expect(ledger).not.toBe(stored)
+    expect(ledger[key]).not.toBe(stored[key])
+    expect(ledger[key]?.['reddit:abc']).not.toBe(stored[key]?.['reddit:abc'])
+
+    if (ledger[key]?.['reddit:abc'] !== undefined) {
+      ledger[key]['reddit:abc'].contentHash = 'mutated'
+    }
+    expect(stored[key]?.['reddit:abc']?.contentHash).toBe('h1')
+  })
+
+  it('rejects persisted ledgers with non-plain prototypes', async () => {
+    const key = notebookTargetKey(target)
+    const inheritedEntry = Object.create({
+      contentHash: 'h1',
+      lastSynced: '2026-07-11T00:00:00.000Z',
+    }) as unknown
+    const ledger = await Effect.runPromise(
+      loadLedger().pipe(
+        Effect.provide(
+          kvTest({
+            [LEDGER_STORAGE_KEY]: {
+              [key]: { 'reddit:abc': inheritedEntry },
+            },
+          }),
+        ),
+      ),
+    )
+
+    expect(ledger).toEqual({})
   })
 })

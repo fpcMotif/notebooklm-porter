@@ -2,13 +2,14 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { notebookTargetKey } from '../accounts/ownership'
 import realMixPanel from '../adapters/youtube/fixture-mix-panel.json'
+import { Kv } from '../fx/services'
 import { alarmsTest, debugLogTest, httpTest, kvTest } from '../fx/testing'
 import { QUEUE_ALARM, QUEUE_STORAGE_KEY, emptyQueue, enqueueUnits } from '../queue/queue'
 import { loadQueue } from '../queue/store'
 import { contentHash, LEDGER_STORAGE_KEY } from '../store/ledger'
 import { loadWatches } from './store'
 import { resyncOneDueWatch } from './resync'
-import { emptyWatches, upsertWatch, WATCH_ALARM } from './watch'
+import { emptyWatches, upsertWatch, WATCH_ALARM, WATCH_STORAGE_KEY } from './watch'
 
 const NOW = '2026-07-11T00:00:00.000Z'
 const EARLIER = '2026-07-10T18:00:00.000Z'
@@ -165,6 +166,116 @@ describe('resyncOneDueWatch', () => {
       assert.deepStrictEqual(result, { status: 'idle' })
       assert.isTrue(alarms.some(([name]) => name === WATCH_ALARM))
     }),
+  )
+
+  it.effect(
+    'saves the queue before advancing watch state and schedules the queue alarm after watch state is saved',
+    () =>
+      Effect.gen(function* () {
+        const timeline: string[] = []
+        const store = new Map<string, unknown>([
+          [WATCH_STORAGE_KEY, dueWatch()],
+          [LEDGER_STORAGE_KEY, {}],
+          [QUEUE_STORAGE_KEY, emptyQueue()],
+        ])
+        const spyKv = Layer.succeed(
+          Kv,
+          Kv.of({
+            get: <T>(key: string) => Effect.sync(() => store.get(key) as T | undefined),
+            set: (key, value) =>
+              Effect.sync(() => {
+                store.set(key, value)
+                timeline.push(`kv:set:${key}`)
+              }),
+          }),
+        )
+        const testLayer = Layer.mergeAll(
+          spyKv,
+          debugLogTest(),
+          httpTest({ [HN_API_URL]: JSON.stringify(HN_ITEM) }),
+          alarmsTest({
+            onSchedule: (name) => timeline.push(`alarm:schedule:${name}`),
+            onClear: (name) => {
+              timeline.push(`alarm:clear:${name}`)
+              return true
+            },
+          }),
+        )
+
+        const result = yield* resyncOneDueWatch({ now: NOW }).pipe(Effect.provide(testLayer))
+        assert.strictEqual(result.status, 'queued')
+
+        const queueSavedIdx = timeline.indexOf(`kv:set:${QUEUE_STORAGE_KEY}`)
+        const watchSavedIdx = timeline.indexOf(`kv:set:${WATCH_STORAGE_KEY}`)
+        const queueAlarmIdx = timeline.indexOf(`alarm:schedule:${QUEUE_ALARM}`)
+
+        assert.isAtLeast(queueSavedIdx, 0)
+        assert.isAtLeast(watchSavedIdx, 0)
+        assert.isAtLeast(queueAlarmIdx, 0)
+        assert.isBelow(queueSavedIdx, watchSavedIdx)
+        assert.isBelow(watchSavedIdx, queueAlarmIdx)
+      }),
+  )
+
+  it.effect(
+    'forwards watch.captureOptions ({ enrichTranscripts: true }) to capture during resync',
+    () =>
+      Effect.gen(function* () {
+        const firstVideoId = MIX_VIDEO_IDS[0]
+        if (firstVideoId === undefined) throw new Error('expected a mix video id')
+        const videoUrl = `https://www.youtube.com/watch?v=${firstVideoId}`
+        const captionBaseUrl = 'https://captions.example.test/resync?lang=en'
+        const captionJson3Url = `${captionBaseUrl}&fmt=json3`
+        const watchPageHtml = `<script>ytInitialPlayerResponse = ${JSON.stringify({
+          captions: {
+            playerCaptionsTracklistRenderer: {
+              captionTracks: [{ baseUrl: captionBaseUrl, languageCode: 'en' }],
+            },
+          },
+        })};</script><script>var ytInitialData = {};</script>`
+
+        const watches = upsertWatch(emptyWatches(), {
+          sourceDocId: MIX_DOC_ID,
+          sourceUrl: MIX_URL,
+          target,
+          captureOptions: { enrichTranscripts: true },
+          now: EARLIER,
+        })
+        const requests: Array<{ url: string }> = []
+        const testLayer = Layer.mergeAll(
+          kvTest({
+            [WATCH_STORAGE_KEY]: watches,
+            [LEDGER_STORAGE_KEY]: {},
+            [QUEUE_STORAGE_KEY]: emptyQueue(),
+          }),
+          debugLogTest(),
+          httpTest(
+            {
+              [MIX_FETCH_URL]: mixHtml(),
+              [videoUrl]: watchPageHtml,
+              [captionJson3Url]: JSON.stringify({
+                events: [{ tStartMs: 0, segs: [{ utf8: 'Enriched resync transcript' }] }],
+              }),
+            },
+            requests,
+          ),
+          alarmsTest(),
+        )
+
+        const result = yield* resyncOneDueWatch({ now: NOW }).pipe(Effect.provide(testLayer))
+        assert.strictEqual(result.status, 'queued')
+
+        assert.isTrue(requests.some((request) => request.url === videoUrl))
+        assert.isTrue(requests.some((request) => request.url === captionJson3Url))
+
+        const queue = yield* loadQueue().pipe(Effect.provide(testLayer))
+        const enrichedJob = queue.jobs.find((job) => job.unit.id === videoUnitId(firstVideoId))
+        assert.isDefined(enrichedJob)
+        assert.strictEqual(enrichedJob?.unit.kind, 'text')
+        if (enrichedJob?.unit.kind === 'text') {
+          assert.include(enrichedJob.unit.markdown, 'Enriched resync transcript')
+        }
+      }),
   )
 })
 

@@ -11,9 +11,8 @@ import {
 } from '../convex/api'
 import { clearDebugLog, dbg, getDebugLog } from '../debug'
 import { DomTabs, makeDomTabs } from '../ingest/dom/driver'
-import { PorterClient, unwrapPorterReply, type PorterMessage, type PorterReply } from '../messaging'
 import { convexUrlFromSettings, getSettings } from '../settings'
-import { DriveAuthError, IpcError, StorageError } from './errors'
+import { DriveAuthError, StorageError } from './errors'
 import { INSTALL_ID_KEY, chooseKvLayer, ensureInstallId, makeKvMirror } from './kv-mirror'
 import {
   Alarms,
@@ -162,21 +161,3 @@ export const PorterLive = Layer.mergeAll(
   ScriptingLive,
   AlarmsLive,
 )
-
-export const PorterClientLive = Layer.succeed(
-  PorterClient,
-  PorterClient.of({
-    request: <K extends PorterMessage['type']>(msg: Extract<PorterMessage, { type: K }>) =>
-      Effect.gen(function* () {
-        const reply = yield* Effect.tryPromise({
-          try: () => browser.runtime.sendMessage(msg) as Promise<PorterReply<K>>,
-          catch: (cause) => new IpcError({ reason: String(cause) }),
-        })
-        return yield* unwrapPorterReply(reply)
-      }),
-  }),
-)
-
-/** Everything the popup runtime provides. */
-export const PopupLive = Layer.mergeAll(PorterClientLive, TabsLive)
-export type PopupServices = PorterClient | Tabs

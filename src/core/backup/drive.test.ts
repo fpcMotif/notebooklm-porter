@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DRIVE_ARTIFACT_PROPERTY,
+  DRIVE_FOLDER_ARTIFACT,
   buildAuthUrl,
   buildCreateFileRequest,
   buildCreateFolderRequest,
@@ -172,6 +174,24 @@ describe('managed artifact descriptors', () => {
     expect(new TextEncoder().encode(`notebookLmPorterArtifact${key}`).length).toBeLessThanOrEqual(
       124,
     )
+  })
+
+  it('keeps DRIVE_ARTIFACT_PROPERTY + key within Drive 124-byte UTF-8 limit for folder and source keys', async () => {
+    expect(
+      Buffer.byteLength(DRIVE_ARTIFACT_PROPERTY + DRIVE_FOLDER_ARTIFACT, 'utf8'),
+    ).toBeLessThanOrEqual(124)
+
+    const keys = await Promise.all(
+      [
+        'reddit:t3_abc',
+        'youtube:PL12345678901234567890',
+        `web:${'x'.repeat(500)}`,
+        'web:日本語-🚀-unicode-id',
+      ].map((id) => sourceArtifactKey(id)),
+    )
+    for (const key of keys) {
+      expect(Buffer.byteLength(DRIVE_ARTIFACT_PROPERTY + key, 'utf8')).toBeLessThanOrEqual(124)
+    }
   })
 
   it('queries a managed artifact by property, parent, and trashed state', () => {

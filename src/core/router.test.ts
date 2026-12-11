@@ -3,6 +3,7 @@ import { Effect, Layer } from 'effect'
 import { vi } from 'vitest'
 import { notebookTargetKey } from './accounts/ownership'
 import type { DebugEntry } from './debug'
+import { Kv } from './fx/services'
 import { alarmsTest, debugLogTest, httpTest, identityTest, kvTest, tabsTest } from './fx/testing'
 import { buildRpcUrl, homeUrl, RPC_IDS } from './ingest/rpc/protocol'
 import {
@@ -11,10 +12,19 @@ import {
   rpcResponse,
   youtubeSourceEntry,
 } from './ingest/rpc/testing'
-import type { ThreadSourceDoc, VideoSourceDoc } from './model/types'
-import { displayUrl, domainsForMessage, handlePorterMessage, MESSAGE_DOMAINS } from './router'
+import type { PorterMessage } from './messaging'
+import type { PlaylistSourceDoc, ThreadSourceDoc, VideoSourceDoc } from './model/types'
+import { emptyQueue, enqueueUnits, QUEUE_STORAGE_KEY } from './queue/queue'
+import {
+  displayUrl,
+  domainsForMessage,
+  handlePorterMessage,
+  MESSAGE_DOMAINS,
+  type StorageDomain,
+} from './router'
 import { DEFAULT_SETTINGS } from './settings'
 import { LEDGER_STORAGE_KEY, loadLedger } from './store/ledger'
+import { emptyWatches, upsertWatch, WATCH_STORAGE_KEY } from './watch/watch'
 
 const TARGET_SESSION_HTML = nblmSessionHtml({ email: 'f@example.com' })
 const ACCOUNT = { authuser: 0, accountEmail: 'f@example.com' } as const
@@ -864,6 +874,121 @@ describe('handlePorterMessage', () => {
         assert.deepStrictEqual(watches, { ok: true, watches: [] })
       }),
     )
+
+    it.effect(
+      'preserves stamped target after mutable settings switch accounts and records enrichTranscripts when playlist has videoDocs',
+      () =>
+        Effect.gen(function* () {
+          const enrichedPlaylist: PlaylistSourceDoc = {
+            id: 'youtube:PLenrich',
+            site: 'youtube',
+            kind: 'playlist',
+            title: 'Enriched Playlist',
+            canonicalUrl: 'https://www.youtube.com/playlist?list=PLenrich',
+            capturedAt: '2026-07-11T00:00:00.000Z',
+            markdown: '# Enriched Playlist',
+            playlistVideos: [
+              {
+                videoId: 'abcdefghijk',
+                url: 'https://www.youtube.com/watch?v=abcdefghijk',
+                title: 'Video 1',
+                index: 1,
+              },
+            ],
+            videoDocs: [
+              {
+                videoId: 'abcdefghijk',
+                url: 'https://www.youtube.com/watch?v=abcdefghijk',
+                title: 'Video 1',
+                markdown: '# Video 1\n\nTranscript',
+              },
+            ],
+            wordCount: 3,
+            truncated: false,
+          }
+          const plainPlaylist: PlaylistSourceDoc = {
+            id: 'youtube:PLplain',
+            site: 'youtube',
+            kind: 'playlist',
+            title: 'Plain Playlist',
+            canonicalUrl: 'https://www.youtube.com/playlist?list=PLplain',
+            capturedAt: '2026-07-11T00:00:00.000Z',
+            markdown: '# Plain Playlist',
+            playlistVideos: [
+              {
+                videoId: 'bbbbbbbbbbb',
+                url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb',
+                title: 'Video 2',
+                index: 1,
+              },
+            ],
+            wordCount: 3,
+            truncated: false,
+          }
+
+          const store = new Map<string, unknown>([
+            ['porter/docs', [enrichedPlaylist, plainPlaylist]],
+            [
+              'porter/settings',
+              {
+                ...DEFAULT_SETTINGS,
+                nblmAuthuser: 0,
+                accounts: [{ authuser: 0, email: 'f@example.com' }],
+              },
+            ],
+          ])
+          const layer = testLayer({
+            kv: store,
+            http: targetHttp(),
+            alarms: { onSchedule: () => undefined },
+          })
+
+          // Switch mutable settings to another account before creating watches.
+          const switched = yield* handlePorterMessage({
+            type: 'porter/update-settings',
+            patch: {
+              nblmAuthuser: 1,
+              accounts: [{ authuser: 1, email: 'other@example.com' }],
+            },
+          }).pipe(Effect.provide(layer))
+          assert.isTrue(switched.ok)
+
+          const enrichedReply = yield* handlePorterMessage({
+            type: 'porter/watch-create',
+            docId: enrichedPlaylist.id,
+            target: TARGET,
+          }).pipe(Effect.provide(layer))
+          assert.isTrue(enrichedReply.ok)
+
+          const plainReply = yield* handlePorterMessage({
+            type: 'porter/watch-create',
+            docId: plainPlaylist.id,
+            target: TARGET,
+          }).pipe(Effect.provide(layer))
+          assert.isTrue(plainReply.ok)
+
+          const persisted = store.get(WATCH_STORAGE_KEY) as
+            | {
+                readonly watches?: readonly {
+                  readonly sourceDocId?: string
+                  readonly target?: unknown
+                  readonly captureOptions?: unknown
+                }[]
+              }
+            | undefined
+          const enrichedWatch = persisted?.watches?.find(
+            (watch) => watch.sourceDocId === enrichedPlaylist.id,
+          )
+          const plainWatch = persisted?.watches?.find(
+            (watch) => watch.sourceDocId === plainPlaylist.id,
+          )
+
+          assert.deepStrictEqual(enrichedWatch?.target, TARGET)
+          assert.deepStrictEqual(enrichedWatch?.captureOptions, { enrichTranscripts: true })
+          assert.deepStrictEqual(plainWatch?.target, TARGET)
+          assert.isUndefined(plainWatch?.captureOptions)
+        }),
+    )
   })
 
   describe('porter/debug-log and porter/debug-clear', () => {
@@ -951,6 +1076,326 @@ describe('domainsForMessage / MESSAGE_DOMAINS', () => {
     assert.strictEqual(Object.keys(MESSAGE_DOMAINS).length, messageTypes.length)
     assert.deepStrictEqual(Object.keys(MESSAGE_DOMAINS).toSorted(), messageTypes.toSorted())
   })
+
+  it.effect(
+    'runtime storage-lane write audit: no handler writes to a storage domain outside domainsForMessage(msg.type)',
+    () =>
+      Effect.gen(function* () {
+        const KEY_TO_DOMAIN: Readonly<Record<string, StorageDomain>> = {
+          'porter/docs': 'docs',
+          [WATCH_STORAGE_KEY]: 'watches',
+          [QUEUE_STORAGE_KEY]: 'queue',
+          [LEDGER_STORAGE_KEY]: 'queue',
+          'porter/settings': 'settings',
+        }
+
+        const sampleCapture = {
+          kind: 'thread' as const,
+          thread: {
+            site: 'x' as const,
+            url: 'https://x.com/user/status/123',
+            title: 'Audit thread',
+            author: { name: 'User' },
+            posts: [{ id: '123', author: { name: 'User' }, depth: 0, text: 'hello', byOp: true }],
+          },
+        }
+        const hnDoc = makeDoc({
+          id: 'hackernews:42',
+          site: 'hackernews',
+          canonicalUrl: 'https://news.ycombinator.com/item?id=42',
+          capturedAt: '2026-07-11T00:00:00.000Z',
+        })
+        const videoDoc: VideoSourceDoc = {
+          id: 'youtube:dQw4w9WgXcQ',
+          site: 'youtube',
+          kind: 'video',
+          title: 'Video',
+          canonicalUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          capturedAt: '2026-07-11T00:00:00.000Z',
+          markdown: '# Video',
+          wordCount: 1,
+          truncated: false,
+        }
+        const seededWatches = upsertWatch(emptyWatches(), {
+          sourceDocId: hnDoc.id,
+          sourceUrl: hnDoc.canonicalUrl,
+          target: TARGET,
+          now: '2026-07-11T00:00:00.000Z',
+        })
+        const seededWatchId = seededWatches.watches[0]?.id
+        if (seededWatchId === undefined) throw new Error('expected seeded watch id')
+        const seededQueue = enqueueUnits(
+          emptyQueue(),
+          TARGET,
+          [
+            {
+              kind: 'text',
+              docId: hnDoc.id,
+              id: hnDoc.id,
+              contentHash: 'hash-1',
+              title: hnDoc.title,
+              markdown: hnDoc.markdown,
+            },
+          ],
+          '2026-07-11T00:00:00.000Z',
+        )
+        const seededJobId = seededQueue.jobs[0]?.id
+        if (seededJobId === undefined) throw new Error('expected seeded job id')
+
+        const createUrl = buildRpcUrl({
+          rpcId: RPC_IDS.createNotebook,
+          authuser: 0,
+          fSid: 'fsid-1',
+          sourcePath: '/',
+        })
+        const deleteUrl = buildRpcUrl({
+          rpcId: RPC_IDS.deleteSource,
+          authuser: 0,
+          fSid: 'fsid-1',
+          sourcePath: '/notebook/nb-1',
+        })
+        const refreshUrl = buildRpcUrl({
+          rpcId: RPC_IDS.refreshSource,
+          authuser: 0,
+          fSid: 'fsid-1',
+          sourcePath: '/notebook/nb-1',
+        })
+
+        interface AuditCase {
+          msg: PorterMessage
+          expectDomainWrite: boolean
+          seed?: Record<string, unknown>
+          http?: Record<string, string | string[]>
+          tabs?: Parameters<typeof tabsTest>[0]
+        }
+
+        const baseSettings = {
+          ...DEFAULT_SETTINGS,
+          nblmAuthuser: 0,
+          accounts: [{ authuser: 0, email: 'f@example.com' }],
+        }
+
+        const cases: AuditCase[] = [
+          {
+            msg: { type: 'porter/capture-url', url: 'https://x.com/user/status/123', tabId: 7 },
+            expectDomainWrite: true,
+            tabs: { onSendMessage: () => ({ ok: true, capture: sampleCapture }) },
+          },
+          {
+            msg: { type: 'porter/capture-page', tabId: 7 },
+            expectDomainWrite: true,
+            tabs: { onSendMessage: () => ({ ok: true, capture: sampleCapture }) },
+          },
+          {
+            msg: { type: 'porter/capture-result', capture: sampleCapture },
+            expectDomainWrite: true,
+          },
+          {
+            msg: { type: 'porter/delete-doc', docId: hnDoc.id },
+            expectDomainWrite: true,
+            seed: { 'porter/docs': [hnDoc], [WATCH_STORAGE_KEY]: seededWatches },
+          },
+          {
+            msg: {
+              type: 'porter/queue-enqueue',
+              docIds: [hnDoc.id, videoDoc.id],
+              target: TARGET,
+            },
+            expectDomainWrite: true,
+            seed: {
+              'porter/docs': [hnDoc, videoDoc],
+              'porter/settings': baseSettings,
+              [LEDGER_STORAGE_KEY]: {},
+            },
+            http: {
+              ...targetHttp(),
+              [notebookGetUrl()]: rpcResponse(
+                RPC_IDS.getNotebook,
+                notebookWithSources([
+                  youtubeSourceEntry('src-yt', 'https://youtu.be/dQw4w9WgXcQ', 2),
+                ]),
+              ),
+            },
+          },
+          {
+            msg: { type: 'porter/queue-retry', jobIds: [seededJobId] },
+            expectDomainWrite: true,
+            seed: { [QUEUE_STORAGE_KEY]: seededQueue },
+          },
+          {
+            msg: { type: 'porter/watch-create', docId: hnDoc.id, target: TARGET },
+            expectDomainWrite: true,
+            seed: { 'porter/docs': [hnDoc], 'porter/settings': baseSettings },
+            http: targetHttp(),
+          },
+          {
+            msg: { type: 'porter/watch-remove', watchId: seededWatchId },
+            expectDomainWrite: true,
+            seed: { [WATCH_STORAGE_KEY]: seededWatches },
+          },
+          {
+            msg: { type: 'porter/accounts-refresh' },
+            expectDomainWrite: true,
+            http: {
+              [homeUrl(0)]: TARGET_SESSION_HTML,
+              [homeUrl(1)]: '<html>signed out</html>',
+            },
+          },
+          {
+            msg: { type: 'porter/update-settings', patch: { nblmAuthuser: 2 } },
+            expectDomainWrite: true,
+          },
+          {
+            msg: { type: 'porter/detect', url: 'https://www.youtube.com/playlist?list=PL123' },
+            expectDomainWrite: false,
+          },
+          {
+            msg: { type: 'porter/list-docs' },
+            expectDomainWrite: false,
+            seed: { 'porter/docs': [hnDoc] },
+          },
+          {
+            msg: { type: 'porter/queue-status' },
+            expectDomainWrite: false,
+            seed: { [QUEUE_STORAGE_KEY]: seededQueue },
+          },
+          {
+            msg: { type: 'porter/watch-list' },
+            expectDomainWrite: false,
+            seed: { [WATCH_STORAGE_KEY]: seededWatches },
+          },
+          {
+            msg: { type: 'porter/get-settings' },
+            expectDomainWrite: false,
+            seed: { 'porter/settings': baseSettings },
+          },
+          {
+            msg: { type: 'porter/list-notebooks', account: ACCOUNT },
+            expectDomainWrite: false,
+            http: targetHttp(),
+          },
+          {
+            msg: { type: 'porter/create-notebook', account: ACCOUNT, title: 'New Notebook' },
+            expectDomainWrite: false,
+            http: {
+              [homeUrl(0)]: TARGET_SESSION_HTML,
+              [createUrl]: rpcResponse(RPC_IDS.createNotebook, ['New Notebook', null, 'nb-2']),
+              [TARGET_LIST_URL]: [
+                rpcResponse(RPC_IDS.listNotebooks, [[['nb-1', null, 'nb-1']]]),
+                rpcResponse(RPC_IDS.listNotebooks, [
+                  [
+                    ['nb-1', null, 'nb-1'],
+                    ['New Notebook', null, 'nb-2'],
+                  ],
+                ]),
+              ],
+            },
+          },
+          {
+            msg: { type: 'porter/nblm-scan-console', target: TARGET },
+            expectDomainWrite: false,
+            http: targetHttp(),
+          },
+          {
+            msg: { type: 'porter/nblm-dedupe', target: TARGET },
+            expectDomainWrite: false,
+            http: {
+              [homeUrl(0)]: TARGET_SESSION_HTML,
+              [notebookGetUrl()]: [
+                rpcResponse(
+                  RPC_IDS.getNotebook,
+                  notebookWithSources([
+                    youtubeSourceEntry('a', 'https://youtu.be/dQw4w9WgXcQ', 2),
+                    youtubeSourceEntry('b', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 2),
+                  ]),
+                ),
+                rpcResponse(
+                  RPC_IDS.getNotebook,
+                  notebookWithSources([youtubeSourceEntry('a', 'https://youtu.be/dQw4w9WgXcQ', 2)]),
+                ),
+              ],
+              [deleteUrl]: rpcResponse(RPC_IDS.deleteSource, null),
+            },
+          },
+          {
+            msg: { type: 'porter/nblm-retry-source', target: TARGET, sourceId: 'bad' },
+            expectDomainWrite: false,
+            http: {
+              [homeUrl(0)]: TARGET_SESSION_HTML,
+              [refreshUrl]: rpcResponse(RPC_IDS.refreshSource, null),
+              [notebookGetUrl()]: [
+                rpcResponse(
+                  RPC_IDS.getNotebook,
+                  notebookWithSources([youtubeSourceEntry('bad', 'https://youtu.be/zzz', 3)]),
+                ),
+                rpcResponse(
+                  RPC_IDS.getNotebook,
+                  notebookWithSources([youtubeSourceEntry('bad', 'https://youtu.be/zzz', 1)]),
+                ),
+              ],
+            },
+          },
+        ]
+
+        for (const testCase of cases) {
+          const store = new Map<string, unknown>(Object.entries(testCase.seed ?? {}))
+          const writtenKeys: string[] = []
+          const spyKv = Layer.succeed(
+            Kv,
+            Kv.of({
+              get: <T>(key: string) => Effect.sync(() => store.get(key) as T | undefined),
+              set: (key, value) =>
+                Effect.sync(() => {
+                  writtenKeys.push(key)
+                  store.set(key, value)
+                }),
+            }),
+          )
+          const layer = Layer.mergeAll(
+            spyKv,
+            debugLogTest([]),
+            tabsTest(testCase.tabs ?? {}),
+            alarmsTest({ onSchedule: () => undefined }),
+            httpTest(testCase.http ?? {}),
+            identityTest(),
+          )
+
+          const reply = yield* handlePorterMessage(testCase.msg).pipe(Effect.provide(layer))
+          assert.isTrue(
+            reply.ok,
+            `${testCase.msg.type} failed unexpectedly: ${JSON.stringify(reply)}`,
+          )
+
+          const declared = domainsForMessage(testCase.msg.type)
+          const writtenDomains: StorageDomain[] = []
+          for (const key of writtenKeys) {
+            const domain = KEY_TO_DOMAIN[key]
+            if (domain !== undefined) {
+              writtenDomains.push(domain)
+              assert.include(
+                declared,
+                domain,
+                `${testCase.msg.type} wrote key "${key}" (domain "${domain}") outside declared domains [${declared.join(', ')}]`,
+              )
+            }
+          }
+
+          if (testCase.expectDomainWrite) {
+            assert.isAbove(
+              writtenDomains.length,
+              0,
+              `expected ${testCase.msg.type} to write at least one domain key`,
+            )
+          } else {
+            assert.deepStrictEqual(
+              writtenDomains,
+              [],
+              `expected ${testCase.msg.type} not to write any lane-managed storage domain`,
+            )
+          }
+        }
+      }),
+  )
 })
 
 describe('displayUrl', () => {

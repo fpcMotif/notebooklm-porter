@@ -481,6 +481,38 @@ describe('drainQueue', () => {
       }),
   )
 
+  it.effect(
+    'still delivers via Tier B when both listNotebooks and listSources fail with ProtocolDrift',
+    () =>
+      Effect.gen(function* () {
+        const fx = runtime({
+          listProtocolDrift: true,
+          sourcesProtocolDrift: true,
+          domAvailable: true,
+          domResult: { status: 'sent' },
+        })
+
+        const result = yield* drainQueue({ now: NOW }).pipe(Effect.provide(fx.layer))
+
+        assert.deepStrictEqual(result, {
+          status: 'sent',
+          jobId: QUEUED_JOB_ID,
+          counts: { sent: 1, retrying: 0, failed: 0, blocked: 0, uncertain: 0 },
+        })
+        assert.strictEqual(fx.listCalls(), 1)
+        assert.strictEqual(fx.sourceListCalls(), 0)
+        assert.strictEqual(fx.posts(), 0)
+        assert.deepStrictEqual(fx.domRequests, [{ notebookId: 'nb-1', authuser: 0, unit }])
+        const finalQueue = fx.values.get(QUEUE_STORAGE_KEY) as ReturnType<typeof emptyQueue>
+        assert.strictEqual(finalQueue.jobs.length, 0)
+        assert.deepStrictEqual(fx.values.get(LEDGER_STORAGE_KEY), {
+          [notebookTargetKey(target)]: {
+            'reddit:1': { contentHash: unit.contentHash, lastSynced: NOW },
+          },
+        })
+      }),
+  )
+
   it.effect('does not route a direct add-source protocol drift through DOM', () =>
     Effect.gen(function* () {
       const fx = runtime({ sourceResponse: protocolDriftResponse() })

@@ -28,11 +28,13 @@ import {
 import {
   CLEARED_TOKEN_CACHE,
   cacheFromAuthResult,
+  decodeCachedToken,
   isUnauthorizedStatus,
   shouldReuse,
   type CachedToken,
 } from './token-cache'
 import { DriveAuthError, DriveApiError, HttpStatusError, type StorageError } from '../fx/errors'
+import { isRecord } from '../fx/guards'
 import { DebugLog, Http, Identity, Kv } from '../fx/services'
 import { getSettings } from '../settings'
 import { listDocs } from '../store'
@@ -60,10 +62,6 @@ interface DriveListResponse {
   files: DriveFile[]
   nextPageToken?: string
   incompleteSearch: boolean
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function decodeDriveFile(value: unknown): DriveFile | undefined {
@@ -234,7 +232,7 @@ function resolveToken(
 ): Effect.Effect<string, DriveAuthError | StorageError, Identity | Kv> {
   return Effect.gen(function* () {
     const kv = yield* Kv
-    const cached = yield* kv.get<CachedToken>(DRIVE_TOKEN_CACHE_KEY)
+    const cached = decodeCachedToken(yield* kv.get<unknown>(DRIVE_TOKEN_CACHE_KEY))
     if (shouldReuse(cached, Date.now())) return cached.accessToken
     return yield* authenticate(clientId)
   })

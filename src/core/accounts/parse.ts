@@ -30,7 +30,11 @@ export function parseNblmHome(html: string): {
 
   const fSid = FSID_RE.exec(html)?.[1]
 
-  const email = EMAIL_RE.exec(html)?.[1] ?? GENERIC_EMAIL_RE.exec(html)?.[1]
+  const opepEmail = EMAIL_RE.exec(html)?.[1]
+  const email =
+    opepEmail !== undefined && opepEmail.trim() !== ''
+      ? opepEmail
+      : GENERIC_EMAIL_RE.exec(html)?.[1]
 
   return {
     loggedIn: csrfToken !== undefined,

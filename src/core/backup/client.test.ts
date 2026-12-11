@@ -991,6 +991,209 @@ describe('backupDocsToDrive', () => {
       Effect.provide(NoopDebugLog),
     )
   })
+
+  it.effect('fails with ambiguous-managed-folder when more than one managed folder exists', () => {
+    const requests: HttpRequest[] = []
+    return Effect.gen(function* () {
+      const result = yield* Effect.result(backupDocsToDrive([sourceId('a')]))
+      assert.isTrue(Result.isFailure(result))
+      if (Result.isFailure(result)) {
+        assert.instanceOf(result.failure, DriveApiError)
+        assert.strictEqual(result.failure.step, 'ambiguous-managed-folder')
+        assert.strictEqual(result.failure.status, 0)
+      }
+      assert.isFalse(
+        requests.some((request) => request.method === 'POST' || request.method === 'PATCH'),
+      )
+    }).pipe(
+      Effect.provide(makeKvLayer([makeDoc({ id: sourceId('a') })], 'client-1')),
+      Effect.provide(AuthOk),
+      Effect.provide(
+        makeScriptedHttpLayer((request) => {
+          requests.push(request)
+          if (isManagedFolderQuery(request.url)) {
+            return Effect.succeed(
+              listResponse([
+                {
+                  id: 'managed-1',
+                  name: 'NotebookLM Porter',
+                  mimeType: 'application/vnd.google-apps.folder',
+                  appProperties: { notebookLmPorterArtifact: 'backup-folder:v1' },
+                },
+                {
+                  id: 'managed-2',
+                  name: 'NotebookLM Porter',
+                  mimeType: 'application/vnd.google-apps.folder',
+                  appProperties: { notebookLmPorterArtifact: 'backup-folder:v1' },
+                },
+              ]),
+            )
+          }
+          return Effect.succeed(listResponse([]))
+        }),
+      ),
+      Effect.provide(NoopDebugLog),
+    )
+  })
+
+  it.effect(
+    'creates a new managed folder rather than picking arbitrarily when multiple legacy folders exist',
+    () => {
+      const requests: HttpRequest[] = []
+      return Effect.gen(function* () {
+        const outcomes = yield* backupDocsToDrive([sourceId('a')])
+        assert.deepStrictEqual(outcomes, [{ docId: sourceId('a'), ok: true }])
+        assert.isFalse(
+          requests.some(
+            (request) =>
+              request.method === 'PATCH' &&
+              (request.url.includes('legacy-1') || request.url.includes('legacy-2')),
+          ),
+        )
+        assert.isTrue(
+          requests.some(
+            (request) =>
+              request.method === 'POST' && request.url.endsWith('/drive/v3/files?fields=id'),
+          ),
+        )
+        const upload = requests.find(
+          (request) => request.method === 'POST' && request.url.includes('uploadType=multipart'),
+        )
+        assert.isDefined(upload)
+        assert.include(upload?.body ?? '', '"parents":["fresh-managed-folder"]')
+      }).pipe(
+        Effect.provide(makeKvLayer([makeDoc({ id: sourceId('a') })], 'client-1')),
+        Effect.provide(AuthOk),
+        Effect.provide(
+          makeScriptedHttpLayer((request) => {
+            requests.push(request)
+            if (isManagedFolderQuery(request.url)) return Effect.succeed(listResponse([]))
+            if (isFolderQuery(request.url)) {
+              return Effect.succeed(
+                listResponse([
+                  {
+                    id: 'legacy-1',
+                    name: 'NotebookLM Porter',
+                    mimeType: 'application/vnd.google-apps.folder',
+                  },
+                  {
+                    id: 'legacy-2',
+                    name: 'NotebookLM Porter',
+                    mimeType: 'application/vnd.google-apps.folder',
+                  },
+                ]),
+              )
+            }
+            if (request.method === 'POST' && request.url.endsWith('/drive/v3/files?fields=id')) {
+              return Effect.succeed(JSON.stringify({ id: 'fresh-managed-folder' }))
+            }
+            if (request.method === 'GET') return Effect.succeed(listResponse([]))
+            return Effect.succeed(JSON.stringify({ id: 'new-file-id' }))
+          }),
+        ),
+        Effect.provide(NoopDebugLog),
+      )
+    },
+  )
+
+  it.effect('aborts without mutating when Drive reports incompleteSearch: true', () => {
+    const folderRequests: HttpRequest[] = []
+    const fileRequests: HttpRequest[] = []
+    return Effect.gen(function* () {
+      const folderResult = yield* Effect.result(backupDocsToDrive([sourceId('a')])).pipe(
+        Effect.provide(
+          makeScriptedHttpLayer((request) => {
+            folderRequests.push(request)
+            return Effect.succeed(listResponse([], { incompleteSearch: true }))
+          }),
+        ),
+      )
+      assert.isTrue(Result.isFailure(folderResult))
+      if (Result.isFailure(folderResult)) {
+        assert.instanceOf(folderResult.failure, DriveApiError)
+        assert.strictEqual(folderResult.failure.step, 'find-managed-folder')
+        assert.strictEqual(folderResult.failure.status, 0)
+      }
+      assert.isFalse(
+        folderRequests.some((request) => request.method === 'POST' || request.method === 'PATCH'),
+      )
+
+      const fileOutcomes = yield* backupDocsToDrive([sourceId('a')]).pipe(
+        Effect.provide(
+          makeScriptedHttpLayer((request) => {
+            fileRequests.push(request)
+            if (isManagedFolderQuery(request.url)) {
+              return Effect.succeed(
+                listResponse([
+                  {
+                    id: 'folder-1',
+                    name: 'NotebookLM Porter',
+                    mimeType: 'application/vnd.google-apps.folder',
+                    appProperties: { notebookLmPorterArtifact: 'backup-folder:v1' },
+                  },
+                ]),
+              )
+            }
+            if (isManagedFileQuery(request.url)) {
+              return Effect.succeed(listResponse([], { incompleteSearch: true }))
+            }
+            return Effect.succeed(listResponse([]))
+          }),
+        ),
+      )
+      assert.deepStrictEqual(fileOutcomes, [
+        { docId: sourceId('a'), ok: false, error: 'find-managed-file: 0' },
+      ])
+      assert.isFalse(
+        fileRequests.some((request) => request.method === 'POST' || request.method === 'PATCH'),
+      )
+    }).pipe(
+      Effect.provide(makeKvLayer([makeDoc({ id: sourceId('a') })], 'client-1')),
+      Effect.provide(AuthOk),
+      Effect.provide(NoopDebugLog),
+    )
+  })
+
+  it.effect('fails without mutating when paginated listing exceeds the max page bound', () => {
+    const requests: HttpRequest[] = []
+    let page = 0
+    return Effect.gen(function* () {
+      const outcomes = yield* backupDocsToDrive([sourceId('a')])
+      assert.deepStrictEqual(outcomes, [
+        { docId: sourceId('a'), ok: false, error: 'find-managed-file: 0' },
+      ])
+      assert.strictEqual(requests.filter((request) => isManagedFileQuery(request.url)).length, 100)
+      assert.isFalse(
+        requests.some((request) => request.method === 'POST' || request.method === 'PATCH'),
+      )
+    }).pipe(
+      Effect.provide(makeKvLayer([makeDoc({ id: sourceId('a') })], 'client-1')),
+      Effect.provide(AuthOk),
+      Effect.provide(
+        makeScriptedHttpLayer((request) => {
+          requests.push(request)
+          if (isManagedFolderQuery(request.url)) {
+            return Effect.succeed(
+              listResponse([
+                {
+                  id: 'folder-1',
+                  name: 'NotebookLM Porter',
+                  mimeType: 'application/vnd.google-apps.folder',
+                  appProperties: { notebookLmPorterArtifact: 'backup-folder:v1' },
+                },
+              ]),
+            )
+          }
+          if (isManagedFileQuery(request.url)) {
+            page += 1
+            return Effect.succeed(listResponse([], { nextPageToken: `page-${page}` }))
+          }
+          return Effect.succeed(listResponse([]))
+        }),
+      ),
+      Effect.provide(NoopDebugLog),
+    )
+  })
 })
 
 /**

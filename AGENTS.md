@@ -1,48 +1,23 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+NotebookLM Porter — Chrome MV3 extension (WXT + Preact + Effect).
 
-NotebookLM Porter — a Chrome MV3 extension (WXT + Preact) that ports YouTube playlists
-and web threads (X/Twitter, Hacker News, Reddit) into Google NotebookLM as clean,
-structured sources. Full design + rationale: `@docs/superpowers/specs/2026-07-06-notebooklm-porter-design.md`.
+- Package manager: `bun` (never `npm`/`npx`). Run `bun run check` before finishing.
+- Keep business logic in `src/core/**` and entrypoints thin glue.
+- Don't commit or push unless asked; branch off `main` for feature work.
+- Comment only non-obvious constraints.
 
-## Commands
+## External & Domain Constraints
 
-- Package manager is **bun** (never npm/npx). Install: `bun install`.
-- `bun run dev` — WXT dev server (loads the unpacked extension).
-- **`bun run check`** — the full gate: fmt-check + oxlint + wxt prepare + tsgo typecheck +
-  vitest + production build. Run this before considering any change done.
-- Single test file: `bunx vitest run src/core/adapters/reddit/parse.test.ts`.
-
-## Conventions Codex gets wrong by default
-
-- **Use WXT's typed `browser` global, NOT `chrome`.** It's auto-imported in entrypoints;
-  do not `import` it and do not write `chrome.*`. `defineBackground` / `defineContentScript`
-  are likewise WXT auto-imports.
-- Formatting is **oxfmt**: 2-space indent, single quotes, **no semicolons**, trailing
-  commas, always-parens arrows. Lint is **oxlint** (`bun run fmt` / `bun run lint`).
-- **Strict TS with `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes`.** Guard all
-  array/object index access. For optional fields, **omit the key** via conditional spread
-  (`...(x !== undefined ? { x } : {})`) — never assign `undefined` to an optional property.
-
-## Architecture
-
-Capture pipeline with clean seams: **adapters** (per-site capture) → **formatters**
-(render Markdown/JSONL) → **ingest** (deliver to NotebookLM). The dependency spine is
-`src/core/`; `src/entrypoints/` (background SW, content scripts, popup) is thin glue.
-
-- `src/core/adapters/registry.ts` is the **single source of truth** for platforms.
-  `wxt.config.ts` derives all `host_permissions` from it — never hand-edit the manifest
-  to add a site; add a `SourceAdapter` and one registry entry.
-- Per adapter: **`parse.ts` is a pure function** (network JSON → domain model, fully
-  unit-tested against frozen fixtures); **`capture.ts` is a thin fetch wrapper** that runs
-  in the background service worker (CORS-exempt — content scripts can't fetch these APIs).
-- `src/core/**` is pure and unit-tested; entrypoints are exercised by the real extension,
-  not unit tests. Keep new business logic in `src/core/**` so it stays testable.
-- NotebookLM ingest is **RPC-first, layered** (Tier A internal `batchexecute` RPC from the
-  SW → Tier B DOM automation → Tier C file export). See the spec §4 before touching ingest.
-
-## Etiquette
-
-- Don't commit or push unless asked. Branch off `main` for feature work.
-- Match the surrounding code's comment density — comment only non-obvious constraints.
+- **Google `authuser` slots are positional**: Google reassigns `?authuser=N` on sign-out. Observed account email is the identity; asynchronous NotebookLM commands must carry and authenticate an immutable `NotebookLmAccountBinding` / `NotebookTarget` rather than reading mutable selection.
+- **NotebookLM is append-only with no idempotency keys**: ambiguous post-mutation failures must stay `uncertain` (never auto-retry or auto-fallback to Tier B). `CCqFvf` create is non-idempotent with eventual visibility; `tGMBJ` delete is server-idempotent; `FLmJqe` refresh is not auto-retried.
+- **MV3 CORS & auth**: content scripts inherit page origin and cannot bypass CORS even with `host_permissions` — URL-mode captures and NotebookLM `batchexecute` RPCs (`credentials: 'include'` + scraped `SNlM0e` CSRF) must run in the background service worker.
+- **Platform fragility & safety**:
+  - Never guess or ship unverified Tier B NotebookLM DOM selectors without live authenticated testing.
+  - Preserve native YouTube URL ingestion for video grounding; never flatten videos to text.
+  - YouTube `timedtext` may return empty HTTP 200 from datacenter IPs (treat as no transcript, never fail capture).
+  - X `TweetDetail` `queryId` rotates — observe passively only; keep DOM extraction as the monotonic floor.
+  - Destructive auto-dedupe requires validated YouTube video identity only (never title or generic URL).
+  - Drive `appProperties` are OAuth-client-private and capped at 124 UTF-8 bytes; stay within `drive.file` and never overwrite unproven legacy files.
+  - Keep debug logs content-free (counts/kinds/ids only; never captured text, notebook titles, emails, or signed URLs).
+  - Local-first by default; no hidden remote ingest without explicit user action; keep permissions minimal (no `<all_urls>`, `accounts.google.com`, `debugger`, or `externally_connectable`).

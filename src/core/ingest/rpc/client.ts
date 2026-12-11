@@ -111,8 +111,8 @@ export function rpcCall(
   params: unknown,
   session: NblmSession,
   authuser: number,
-  sourcePath?: string,
-  opts: { retry?: boolean } = {},
+  sourcePath: string | undefined,
+  opts: { readonly retry: boolean },
 ): Effect.Effect<
   unknown,
   FetchError | HttpStatusError | ProtocolDrift | RpcRefused,
@@ -205,13 +205,9 @@ export function listNotebooks(
   FetchError | HttpStatusError | ProtocolDrift | RpcRefused,
   Http | DebugLog
 > {
-  return rpcCall(
-    effectiveRpcId('listNotebooks'),
-    listNotebooksParams(),
-    session,
-    authuser,
-    '/',
-  ).pipe(
+  return rpcCall(effectiveRpcId('listNotebooks'), listNotebooksParams(), session, authuser, '/', {
+    retry: true,
+  }).pipe(
     Effect.flatMap((result) =>
       Effect.try({
         try: () => parseNotebookList(result),
@@ -304,14 +300,14 @@ export function listSources(
     session,
     authuser,
     notebookSourcePath(notebookId),
-    opts,
+    { retry: opts.retry ?? true },
   ).pipe(Effect.map(parseNotebookSources))
 }
 
 /**
  * Removes one source from a notebook (DELETE_SOURCE). Idempotent server-side —
- * deleting an already-absent source succeeds — so the default 5xx/429 retry is
- * left on; a placeholder-null response is the accepted success shape.
+ * deleting an already-absent source succeeds — so bounded 5xx/429 retry is
+ * enabled explicitly; a placeholder-null response is the accepted success shape.
  */
 export function deleteSource(
   notebookId: string,
@@ -329,6 +325,7 @@ export function deleteSource(
     session,
     authuser,
     notebookSourcePath(notebookId),
+    { retry: true },
   )
 }
 

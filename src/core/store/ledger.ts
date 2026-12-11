@@ -13,7 +13,6 @@
 import { Effect } from 'effect'
 import { notebookTargetKey, type NotebookTarget } from '../accounts/ownership'
 import type { StorageError } from '../fx/errors'
-import { isRecord } from '../fx/guards'
 import { kvSlot } from '../fx/kv-slot'
 import { Kv } from '../fx/services'
 
@@ -38,18 +37,41 @@ export interface DiffResult {
   unchanged: string[]
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
 function isLedgerEntry(value: unknown): value is LedgerEntry {
   return (
-    isRecord(value) && typeof value.contentHash === 'string' && typeof value.lastSynced === 'string'
+    isPlainRecord(value) &&
+    Object.hasOwn(value, 'contentHash') &&
+    typeof value.contentHash === 'string' &&
+    Object.hasOwn(value, 'lastSynced') &&
+    typeof value.lastSynced === 'string'
   )
 }
 
 function isNotebookLedger(value: unknown): value is Record<string, LedgerEntry> {
-  return isRecord(value) && Object.values(value).every(isLedgerEntry)
+  return isPlainRecord(value) && Object.values(value).every(isLedgerEntry)
 }
 
 export function isLedger(value: unknown): value is Ledger {
-  return isRecord(value) && Object.values(value).every(isNotebookLedger)
+  return isPlainRecord(value) && Object.values(value).every(isNotebookLedger)
+}
+
+function decodeLedger(value: unknown): Ledger | undefined {
+  if (!isLedger(value)) return undefined
+  const ledger: Ledger = {}
+  for (const [targetKey, notebook] of Object.entries(value)) {
+    const entries: Record<string, LedgerEntry> = {}
+    for (const [unitId, entry] of Object.entries(notebook)) {
+      entries[unitId] = { contentHash: entry.contentHash, lastSynced: entry.lastSynced }
+    }
+    ledger[targetKey] = entries
+  }
+  return ledger
 }
 
 /**
@@ -164,11 +186,7 @@ export function contentHash(markdown: string): string {
 export const LEDGER_STORAGE_KEY = 'porter/ledger/v2'
 
 /** Thin `Kv` wrapper — logic lives in the pure reducers above. */
-const ledgerSlot = kvSlot<Ledger>(
-  LEDGER_STORAGE_KEY,
-  () => ({}),
-  (stored) => (isLedger(stored) ? stored : undefined),
-)
+const ledgerSlot = kvSlot<Ledger>(LEDGER_STORAGE_KEY, () => ({}), decodeLedger)
 
 export function loadLedger(): Effect.Effect<Ledger, StorageError, Kv> {
   return ledgerSlot.load()

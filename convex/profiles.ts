@@ -22,11 +22,7 @@ const selectorsValidator = v.object({
 export const getLatestProfile = query({
   args: {},
   handler: async (ctx) => {
-    const latest = await ctx.db
-      .query('profiles')
-      .withIndex('by_publishedAt')
-      .order('desc')
-      .first()
+    const latest = await ctx.db.query('profiles').withIndex('by_publishedAt').order('desc').first()
     if (latest === null) return null
     const { _id, _creationTime, ...profile } = latest
     return profile

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { contentHashForIngest } from '../ingest/units'
+import { decodeStoredSourceDocs } from '../model/codec'
 import type { Capture, Playlist, Post, Thread, Video } from '../model/types'
 import { countBodyWords, formatCapture } from './format'
 
@@ -359,5 +361,56 @@ url: https://example.com
 
 Body text here.`
     expect(countBodyWords(markdown)).toBe(10)
+  })
+})
+
+describe('formatCapture — cross-formatter contracts', () => {
+  const allCaptures: ReadonlyArray<{ label: Capture['kind']; capture: Capture }> = [
+    { label: 'thread', capture: threadCapture() },
+    {
+      label: 'playlist',
+      capture: playlistCapture({
+        transcriptDocs: [
+          {
+            videoId: 'v1',
+            url: 'https://www.youtube.com/watch?v=v1',
+            title: 'Video one',
+            markdown: '# Video one\n\nTranscript text',
+          },
+        ],
+      }),
+    },
+    { label: 'video', capture: videoCapture() },
+    {
+      label: 'web',
+      capture: {
+        kind: 'web',
+        web: {
+          id: 'selection:abc12345',
+          url: 'https://example.com/article',
+          title: 'An article',
+          mode: 'selection',
+          text: 'Useful excerpt',
+        },
+      },
+    },
+  ]
+
+  it('round-trips every Capture kind through decodeStoredSourceDocs without dropping any doc', () => {
+    const formatted = allCaptures.map(({ capture }) => formatCapture(capture, undefined, FIXED_NOW))
+
+    for (const doc of formatted) {
+      expect(decodeStoredSourceDocs([doc])).toEqual([doc])
+    }
+    expect(decodeStoredSourceDocs(formatted)).toHaveLength(allCaptures.length)
+  })
+
+  it('yields identical contentHashForIngest across different capturedAt timestamps for all 4 Capture kinds', () => {
+    for (const { capture } of allCaptures) {
+      const first = formatCapture(capture, undefined, FIXED_NOW)
+      const second = formatCapture(capture, undefined, () => '2026-07-09T18:45:30.000Z')
+      expect(first.capturedAt).not.toBe(second.capturedAt)
+      expect(contentHashForIngest(first.markdown)).toBe(contentHashForIngest(second.markdown))
+    }
   })
 })

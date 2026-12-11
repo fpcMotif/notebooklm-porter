@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 import { useState } from 'preact/hooks'
 import type { IpcError } from '../../core/fx/errors'
-import type { PopupServices } from '../../core/fx/layers'
+import type { PopupServices } from '../../core/fx/layers-popup'
 import { popupRuntime } from '../../core/fx/runtime-popup'
 
 /**

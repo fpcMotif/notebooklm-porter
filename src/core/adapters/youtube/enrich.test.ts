@@ -1,10 +1,11 @@
 import { assert, it as effectIt } from '@effect/vitest'
-import { Effect, Fiber, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 import { describe, expect, it } from 'vitest'
-import { HttpStatusError } from '../../fx/errors'
+import type { DebugEntry } from '../../debug'
+import { FetchError, HttpStatusError } from '../../fx/errors'
 import type { VideoEntry } from '../../model/types'
-import { Http } from '../../fx/services'
+import { Http, type HttpInit } from '../../fx/services'
 import { debugLogTest } from '../../fx/testing'
 import { enrichPlaylistTranscripts, MAX_TRANSCRIPT_VIDEOS } from './enrich'
 
@@ -138,5 +139,216 @@ describe('enrichPlaylistTranscripts', () => {
 
     expect(calls).toHaveLength(MAX_TRANSCRIPT_VIDEOS)
     expect(calls).not.toContain(videos[MAX_TRANSCRIPT_VIDEOS]?.url)
+  })
+
+  effectIt.effect('bounds concurrent video fetches to at most 4 in flight across >=8 videos', () =>
+    Effect.gen(function* () {
+      const videos = Array.from({ length: 10 }, (_, index) =>
+        video(`cc${String(index).padStart(9, '0')}`, index + 1),
+      )
+      const startedFlags = yield* Effect.forEach(videos, () => Deferred.make<void>())
+      const gates = yield* Effect.forEach(videos, () => Deferred.make<void>())
+      let started = 0
+      let inFlight = 0
+      let maxInFlight = 0
+
+      const layer = Layer.succeed(
+        Http,
+        Http.of({
+          text: () =>
+            Effect.gen(function* () {
+              const order = started
+              started += 1
+              inFlight += 1
+              maxInFlight = Math.max(maxInFlight, inFlight)
+              const flag = startedFlags[order]
+              const gate = gates[order]
+              if (flag === undefined || gate === undefined) {
+                return yield* Effect.die(`Unexpected call order: ${order}`)
+              }
+              yield* Deferred.succeed(flag, undefined)
+              yield* Deferred.await(gate)
+              inFlight -= 1
+              return watchHtml()
+            }),
+          json: () => Effect.die('unused in concurrency test'),
+        }),
+      )
+
+      const fiber = yield* enrichPlaylistTranscripts(videos).pipe(
+        Effect.provide(Layer.merge(layer, debugLogTest())),
+        Effect.forkChild,
+      )
+
+      for (let i = 0; i < 4; i++) {
+        const flag = startedFlags[i]
+        if (flag !== undefined) yield* Deferred.await(flag)
+      }
+      yield* Effect.yieldNow
+      yield* Effect.yieldNow
+      assert.strictEqual(started, 4)
+      assert.strictEqual(inFlight, 4)
+      assert.strictEqual(maxInFlight, 4)
+
+      for (let i = 0; i < videos.length; i++) {
+        const gate = gates[i]
+        if (gate !== undefined) yield* Deferred.succeed(gate, undefined)
+        const nextFlag = startedFlags[i + 4]
+        if (nextFlag !== undefined) {
+          yield* Deferred.await(nextFlag)
+          assert.isAtMost(inFlight, 4)
+        }
+      }
+
+      const docs = yield* Fiber.join(fiber)
+      assert.deepStrictEqual(docs, [])
+      assert.strictEqual(started, 10)
+      assert.strictEqual(inFlight, 0)
+      assert.isAtMost(maxInFlight, 4)
+      assert.strictEqual(maxInFlight, 4)
+    }),
+  )
+
+  it('never leaks signed caption URLs or query tokens into debug logs on success or failure', async () => {
+    const okVideo = video('ddddddddddd', 1)
+    const statusFailVideo = video('eeeeeeeeeee', 2)
+    const fetchFailVideo = video('fffffffffff', 3)
+    const okCaptionUrl =
+      'https://www.youtube.com/api/timedtext?v=ddddddddddd&signature=SECRET_SIG_OK&expire=9999999999&key=yt8'
+    const statusFailCaptionUrl =
+      'https://www.youtube.com/api/timedtext?v=eeeeeeeeeee&signature=SECRET_SIG_403&expire=8888888888&key=yt8'
+    const fetchFailCaptionUrl =
+      'https://www.youtube.com/api/timedtext?v=fffffffffff&signature=SECRET_SIG_NET&expire=7777777777&key=yt8'
+    const logs: DebugEntry[] = []
+
+    const layer = Layer.succeed(
+      Http,
+      Http.of({
+        text: (url: string) => {
+          if (url === okVideo.url) return Effect.succeed(watchHtml(okCaptionUrl))
+          if (url === statusFailVideo.url) return Effect.succeed(watchHtml(statusFailCaptionUrl))
+          if (url === fetchFailVideo.url) return Effect.succeed(watchHtml(fetchFailCaptionUrl))
+          if (url === `${okCaptionUrl}&fmt=json3`) {
+            return Effect.succeed('{"events":[{"tStartMs":0,"segs":[{"utf8":"Redacted test"}]}]}')
+          }
+          if (url === `${statusFailCaptionUrl}&fmt=json3`) {
+            return Effect.fail(new HttpStatusError({ url, status: 403 }))
+          }
+          if (url === `${fetchFailCaptionUrl}&fmt=json3`) {
+            return Effect.fail(new FetchError({ url, cause: `network failure for ${url}` }))
+          }
+          return Effect.die(`Unexpected URL: ${url}`)
+        },
+        json: () => Effect.die('unused in log redaction test'),
+      }),
+    )
+
+    const docs = await Effect.runPromise(
+      enrichPlaylistTranscripts([okVideo, statusFailVideo, fetchFailVideo]).pipe(
+        Effect.provide(Layer.merge(layer, debugLogTest(logs))),
+      ),
+    )
+
+    expect(docs).toHaveLength(1)
+    expect(logs.length).toBeGreaterThan(0)
+    const serialized = JSON.stringify(logs)
+    for (const secret of [
+      'timedtext',
+      'signature=',
+      'SECRET_SIG_OK',
+      'SECRET_SIG_403',
+      'SECRET_SIG_NET',
+      'expire=',
+      '9999999999',
+      '8888888888',
+      '7777777777',
+    ]) {
+      expect(serialized).not.toContain(secret)
+    }
+  })
+
+  it('falls back to the InnerTube /youtubei/v1/player API when watch HTML omits inline captionTracks', async () => {
+    const source = video('ggggggggggg', 1)
+    const context = { client: { clientName: 'WEB', clientVersion: '2.20260706' } }
+    const htmlWithInnertube = `<script>ytInitialPlayerResponse = {};</script><script>ytcfg.set({"INNERTUBE_API_KEY":"AIzaTestKey","INNERTUBE_CONTEXT":${JSON.stringify(context)},"INNERTUBE_CONTEXT_CLIENT_NAME":1});</script><script>var ytInitialData = {};</script>`
+    const jsonCalls: Array<{ url: string; init?: HttpInit }> = []
+
+    const layer = Layer.succeed(
+      Http,
+      Http.of({
+        text: (url: string) => {
+          if (url === source.url) return Effect.succeed(htmlWithInnertube)
+          if (url === 'https://captions.example.test/from-player?lang=en&fmt=json3') {
+            return Effect.succeed('{"events":[{"tStartMs":0,"segs":[{"utf8":"From player API"}]}]}')
+          }
+          return Effect.die(`Unexpected text URL: ${url}`)
+        },
+        json: (url: string, init?: HttpInit) => {
+          jsonCalls.push({ url, ...(init !== undefined ? { init } : {}) })
+          return Effect.succeed({
+            captions: {
+              playerCaptionsTracklistRenderer: {
+                captionTracks: [
+                  {
+                    baseUrl: 'https://captions.example.test/from-player?lang=en',
+                    languageCode: 'en',
+                  },
+                ],
+              },
+            },
+          })
+        },
+      }),
+    )
+
+    const docs = await Effect.runPromise(
+      enrichPlaylistTranscripts([source]).pipe(Effect.provide(Layer.merge(layer, debugLogTest()))),
+    )
+
+    expect(jsonCalls).toHaveLength(1)
+    expect(jsonCalls[0]?.url).toBe('https://www.youtube.com/youtubei/v1/player?key=AIzaTestKey')
+    expect(jsonCalls[0]?.init?.method).toBe('POST')
+    expect(JSON.parse(jsonCalls[0]?.init?.body ?? '{}')).toEqual({
+      context,
+      videoId: source.videoId,
+    })
+    expect(docs).toMatchObject([
+      {
+        videoId: source.videoId,
+        markdown: expect.stringContaining('From player API'),
+      },
+    ])
+  })
+
+  it('gracefully falls back to no snapshot when both inline tracks are absent and the player API fails', async () => {
+    const source = video('hhhhhhhhhhh', 1)
+    const context = { client: { clientName: 'WEB', clientVersion: '2.20260706' } }
+    const htmlWithInnertube = `<script>ytInitialPlayerResponse = {};</script><script>ytcfg.set({"INNERTUBE_API_KEY":"AIzaTestKey","INNERTUBE_CONTEXT":${JSON.stringify(context)},"INNERTUBE_CONTEXT_CLIENT_NAME":1});</script><script>var ytInitialData = {};</script>`
+    const logs: DebugEntry[] = []
+
+    const layer = Layer.succeed(
+      Http,
+      Http.of({
+        text: (url: string) => {
+          if (url === source.url) return Effect.succeed(htmlWithInnertube)
+          return Effect.die(`Unexpected text URL: ${url}`)
+        },
+        json: (url: string) => Effect.fail(new HttpStatusError({ url, status: 503 })),
+      }),
+    )
+
+    const docs = await Effect.runPromise(
+      enrichPlaylistTranscripts([source]).pipe(
+        Effect.provide(Layer.merge(layer, debugLogTest(logs))),
+      ),
+    )
+
+    expect(docs).toEqual([])
+    expect(logs[0]?.data).toMatchObject({
+      consideredCount: 1,
+      enrichedCount: 0,
+      fallbackCount: 1,
+      skips: { 'fetch-failed': 1 },
+    })
   })
 })

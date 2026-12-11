@@ -577,4 +577,119 @@ describe('Source Console', () => {
       if (Result.isFailure(transport)) assert.instanceOf(transport.failure, HttpStatusError)
     }),
   )
+
+  it.effect(
+    'never leaks account email, source title, or source URL into debug logs during scan, dedupe, or retry',
+    () =>
+      Effect.gen(function* () {
+        const secretEmail = 'private-user@secret-domain.example'
+        const secretTitleA = 'Confidential Quarterly Plan'
+        const secretTitleB = 'Private Video Recording Copy'
+        const secretTitleFailed = 'Sensitive Internal Spec'
+        const secretUrlA = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+        const secretUrlB = 'https://youtu.be/dQw4w9WgXcQ'
+        const secretUrlFailed = 'https://private.internal.example/docs/secret-spec?token=leaked123'
+
+        const privateTarget: NotebookTarget = {
+          authuser: 0,
+          accountEmail: secretEmail,
+          notebookId: 'nb-priv',
+        }
+        const getUrl = sourceRpcUrl(RPC_IDS.getNotebook, 'nb-priv')
+        const deleteUrl = sourceRpcUrl(RPC_IDS.deleteSource, 'nb-priv')
+        const refreshUrl = sourceRpcUrl(RPC_IDS.refreshSource, 'nb-priv')
+        const logs: DebugEntry[] = []
+
+        const initialSources = notebookWithSources([
+          [
+            ['src-1'],
+            secretTitleA,
+            [null, null, [100], null, 5, null, null, [secretUrlA]],
+            [null, 2],
+          ],
+          [
+            ['src-2'],
+            secretTitleB,
+            [null, null, [101], null, 5, null, null, [secretUrlB]],
+            [null, 2],
+          ],
+          [
+            ['src-failed'],
+            secretTitleFailed,
+            [null, null, [102], null, 5, null, null, [secretUrlFailed]],
+            [null, 3],
+          ],
+        ])
+        const afterDedupe = notebookWithSources([
+          [
+            ['src-1'],
+            secretTitleA,
+            [null, null, [100], null, 5, null, null, [secretUrlA]],
+            [null, 2],
+          ],
+          [
+            ['src-failed'],
+            secretTitleFailed,
+            [null, null, [102], null, 5, null, null, [secretUrlFailed]],
+            [null, 3],
+          ],
+        ])
+        const afterRetry = notebookWithSources([
+          [
+            ['src-1'],
+            secretTitleA,
+            [null, null, [100], null, 5, null, null, [secretUrlA]],
+            [null, 2],
+          ],
+          [
+            ['src-failed'],
+            secretTitleFailed,
+            [null, null, [102], null, 5, null, null, [secretUrlFailed]],
+            [null, 1],
+          ],
+        ])
+
+        const layer = Layer.mergeAll(
+          httpTest({
+            [homeUrl(0)]: nblmSessionHtml({ email: secretEmail }),
+            [getUrl]: [
+              rpcResponse(RPC_IDS.getNotebook, initialSources),
+              rpcResponse(RPC_IDS.getNotebook, initialSources),
+              rpcResponse(RPC_IDS.getNotebook, afterDedupe),
+              rpcResponse(RPC_IDS.getNotebook, afterDedupe),
+              rpcResponse(RPC_IDS.getNotebook, afterRetry),
+            ],
+            [deleteUrl]: rpcResponse(RPC_IDS.deleteSource, null),
+            [refreshUrl]: rpcResponse(RPC_IDS.refreshSource, null),
+          }),
+          debugLogTest(logs),
+        )
+
+        yield* scanSourceConsole(privateTarget).pipe(Effect.provide(layer))
+        const deduped = yield* removeSourceDuplicates(privateTarget).pipe(Effect.provide(layer))
+        assert.deepStrictEqual(deduped.removedIds, ['src-2'])
+        yield* retryNotebookSource(privateTarget, 'src-failed').pipe(Effect.provide(layer))
+
+        assert.isTrue(logs.some((entry) => entry.scope === 'console' && entry.msg === 'scan'))
+        assert.isTrue(logs.some((entry) => entry.scope === 'console' && entry.msg === 'dedupe'))
+        assert.isTrue(logs.some((entry) => entry.scope === 'console' && entry.msg === 'retry'))
+
+        const serialized = JSON.stringify(logs)
+        for (const secret of [
+          secretEmail,
+          'secret-domain.example',
+          secretTitleA,
+          secretTitleB,
+          secretTitleFailed,
+          secretUrlA,
+          secretUrlB,
+          secretUrlFailed,
+          'private.internal.example',
+          'leaked123',
+          'dQw4w9WgXcQ',
+        ]) {
+          assert.notInclude(serialized, secret)
+        }
+      }),
+  )
 })
