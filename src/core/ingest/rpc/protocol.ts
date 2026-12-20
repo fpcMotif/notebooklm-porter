@@ -81,6 +81,14 @@ export function addYoutubeSourceParams(notebookId: string, url: string): unknown
   ]
 }
 
+export function addYoutubeSourcesParams(notebookId: string, urls: readonly string[]): unknown[] {
+  return [
+    urls.map((url) => [null, null, null, null, null, null, null, [url], null, null, 1]),
+    notebookId,
+    TEMPLATE_BLOCK,
+  ]
+}
+
 export function addTextSourceParams(notebookId: string, title: string, content: string): unknown[] {
   return [
     [[null, [title, content], null, 2, null, null, null, null, null, null, 1]],

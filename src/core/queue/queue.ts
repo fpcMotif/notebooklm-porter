@@ -150,7 +150,7 @@ export function supersedePendingUnitVersions(
   }
 }
 
-function isDue(job: QueueJob, now: string): boolean {
+export function isDue(job: QueueJob, now: string): boolean {
   if (job.status === 'queued') return true
   return job.status === 'retrying' && (job.nextAttemptAt === undefined || job.nextAttemptAt <= now)
 }
