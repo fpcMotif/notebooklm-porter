@@ -85,48 +85,57 @@ export function makePopupRefreshCoordinator(
 
       return Effect.gen(function* () {
         const tabs = yield* Tabs
-        const tabResult = yield* Effect.result(tabs.activeTab())
-        if (!isCurrent(revision)) return
+        const client = yield* PorterClient
 
-        let detection:
-          | { readonly capturable?: string; readonly canEnrichTranscripts?: true }
-          | undefined
-        const url = Result.isSuccess(tabResult) ? tabResult.success.url : undefined
-        if (url !== undefined) {
-          const client = yield* PorterClient
-          const detected = yield* Effect.result(client.request({ type: 'porter/detect', url }))
+        const detectStep = Effect.gen(function* () {
+          const tabResult = yield* Effect.result(tabs.activeTab())
           if (!isCurrent(revision)) return
-          if (Result.isSuccess(detected)) detection = detected.success
-        }
-        patch({
-          capturable: detection?.capturable,
-          canEnrichTranscripts: detection?.canEnrichTranscripts === true,
+          let detection:
+            | { readonly capturable?: string; readonly canEnrichTranscripts?: true }
+            | undefined
+          const url = Result.isSuccess(tabResult) ? tabResult.success.url : undefined
+          if (url !== undefined) {
+            const detected = yield* Effect.result(client.request({ type: 'porter/detect', url }))
+            if (!isCurrent(revision)) return
+            if (Result.isSuccess(detected)) detection = detected.success
+          }
+          patch({
+            capturable: detection?.capturable,
+            canEnrichTranscripts: detection?.canEnrichTranscripts === true,
+          })
         })
 
-        const client = yield* PorterClient
-        const listed = yield* Effect.result(client.request({ type: 'porter/list-docs' }))
-        if (!isCurrent(revision)) return
-        const docs = Result.isSuccess(listed) ? listed.success.docs : undefined
-        if (docs !== undefined) patch({ docs: [...docs] })
+        const docsStep = Effect.gen(function* () {
+          const listed = yield* Effect.result(client.request({ type: 'porter/list-docs' }))
+          if (!isCurrent(revision)) return
+          const docs = Result.isSuccess(listed) ? listed.success.docs : undefined
+          if (docs !== undefined) patch({ docs: [...docs] })
+          if (!isCurrent(revision)) return
+          workspace.updateDocs(docs ?? state.docs)
+          if (!isCurrent(revision)) return
+          yield* workspace.bootstrap()
+        })
 
-        if (!isCurrent(revision)) return
-        workspace.updateDocs(docs ?? state.docs)
-        if (!isCurrent(revision)) return
-        yield* workspace.bootstrap()
-        if (!isCurrent(revision)) return
+        const queueStep = Effect.gen(function* () {
+          const queue = yield* Effect.result(client.request({ type: 'porter/queue-status' }))
+          if (!isCurrent(revision)) return
+          if (Result.isSuccess(queue) && queueRevision === queueAtStart) {
+            patch({ queue: copyQueue(queue.success.queue) })
+          }
+        })
 
-        const queue = yield* Effect.result(client.request({ type: 'porter/queue-status' }))
-        if (!isCurrent(revision)) return
-        if (Result.isSuccess(queue) && queueRevision === queueAtStart) {
-          patch({ queue: copyQueue(queue.success.queue) })
-        }
+        const watchStep = Effect.gen(function* () {
+          const watches = yield* Effect.result(client.request({ type: 'porter/watch-list' }))
+          if (!isCurrent(revision)) return
+          if (Result.isSuccess(watches) && watchRevision === watchesAtStart) {
+            patch({ watches: copyWatches(watches.success.watches) })
+          }
+        })
 
-        const watches = yield* Effect.result(client.request({ type: 'porter/watch-list' }))
-        if (!isCurrent(revision)) return
-        if (Result.isSuccess(watches) && watchRevision === watchesAtStart) {
-          patch({ watches: copyWatches(watches.success.watches) })
-        }
-
+        yield* Effect.all([detectStep, docsStep, queueStep, watchStep], {
+          concurrency: 'unbounded',
+          discard: true,
+        })
         if (isCurrent(revision)) patch({ pending: false })
       })
     })

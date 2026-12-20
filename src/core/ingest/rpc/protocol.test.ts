@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   addTextSourceParams,
   addYoutubeSourceParams,
+  addYoutubeSourcesParams,
   buildEnvelope,
   buildRpcUrl,
   createNotebookParams,
@@ -159,6 +160,8 @@ describe('buildEnvelope', () => {
   })
 })
 
+const row = (url: string) => [null, null, null, null, null, null, null, [url], null, null, 1]
+
 describe('TEMPLATE_BLOCK', () => {
   it('matches the 2026 migrated wire format exactly', () => {
     expect(TEMPLATE_BLOCK).toEqual([
@@ -177,6 +180,20 @@ describe('params builders', () => {
 
   it('createNotebookParams matches the wire template verbatim', () => {
     expect(createNotebookParams('My Notebook')).toEqual(['My Notebook', null, null, TEMPLATE_BLOCK])
+  })
+
+  it('addYoutubeSourcesParams carries one source row per url in order', () => {
+    expect(addYoutubeSourcesParams('nb-1', ['https://y/a', 'https://y/b'])).toEqual([
+      [row('https://y/a'), row('https://y/b')],
+      'nb-1',
+      TEMPLATE_BLOCK,
+    ])
+  })
+
+  it('addYoutubeSourcesParams with one url matches addYoutubeSourceParams', () => {
+    expect(addYoutubeSourcesParams('nb-1', ['https://y/a'])).toEqual(
+      addYoutubeSourceParams('nb-1', 'https://y/a'),
+    )
   })
 
   it('addYoutubeSourceParams places the url at spec index 7 verbatim', () => {

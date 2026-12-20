@@ -21,6 +21,7 @@ import type { NotebookSource } from '../sources/model'
 import {
   addTextSourceParams,
   addYoutubeSourceParams,
+  addYoutubeSourcesParams,
   buildEnvelope,
   buildRpcUrl,
   createNotebookParams,
@@ -259,6 +260,26 @@ export function addYoutubeSource(
   return rpcCall(
     effectiveRpcId('addSource'),
     addYoutubeSourceParams(notebookId, url),
+    session,
+    authuser,
+    notebookSourcePath(notebookId),
+    { retry: false },
+  )
+}
+
+export function addYoutubeSources(
+  notebookId: string,
+  urls: readonly string[],
+  session: NblmSession,
+  authuser: number,
+): Effect.Effect<
+  unknown,
+  FetchError | HttpStatusError | ProtocolDrift | RpcRefused,
+  Http | DebugLog
+> {
+  return rpcCall(
+    effectiveRpcId('addSource'),
+    addYoutubeSourcesParams(notebookId, urls),
     session,
     authuser,
     notebookSourcePath(notebookId),

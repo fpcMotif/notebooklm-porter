@@ -3,6 +3,7 @@ import {
   authenticateBoundAccount,
   type BoundAccountAuthentication,
   type NotebookLmAccountBinding,
+  sameNotebookTarget,
 } from '../accounts/ownership'
 import {
   FetchError,
@@ -17,7 +18,7 @@ import { Alarms, DebugLog, Http, Kv } from '../fx/services'
 import { deliverViaDom } from '../ingest/dom/delivery'
 import { DomTabs } from '../ingest/dom/driver'
 import { sendIngestUnit } from '../ingest/notebooklm'
-import { listNotebooks, listSources } from '../ingest/rpc/client'
+import { addYoutubeSources, listNotebooks, listSources } from '../ingest/rpc/client'
 import { reconcileUnits } from '../ingest/sources/reconcile'
 import type { NotebookSource } from '../ingest/sources/model'
 import { emptyDrainBurstCounts, type DrainBurstCounts } from '../notify/notify'
@@ -32,6 +33,7 @@ import {
 import { isUnitSynced, loadLedger, recordSynced, saveLedger, type Ledger } from '../store/ledger'
 import {
   QUEUE_ALARM,
+  isDue,
   markInFlight,
   nextDueAt,
   pickNext,
@@ -44,6 +46,8 @@ import {
   type QueueState,
 } from './queue'
 import { loadQueue, saveQueue } from './store'
+
+export const YOUTUBE_BATCH_SIZE = 1
 
 export type QueueFailure = FetchError | HttpStatusError | NotLoggedIn | ProtocolDrift | RpcRefused
 
@@ -516,6 +520,62 @@ export function drainQueue(
         )
         lastResult = { status: 'sent', jobId: job.id }
         bump('sent')
+        continue
+      }
+
+      if (!useDom && YOUTUBE_BATCH_SIZE > 1 && job.unit.kind === 'youtube') {
+        const known = sources
+        const batch = [
+          job,
+          ...queue.jobs.filter(
+            (candidate) =>
+              candidate.id !== job.id &&
+              candidate.unit.kind === 'youtube' &&
+              isDue(candidate, now) &&
+              sameNotebookTarget(candidate.target, job.target) &&
+              !isUnitSynced(ledger, candidate.target, candidate.unit) &&
+              reconcileUnits([candidate.unit], known).present.length === 0,
+          ),
+        ].slice(0, YOUTUBE_BATCH_SIZE)
+        const batchIds = new Set(batch.map((candidate) => candidate.id))
+        yield* debugLog.log('queue', 'in-flight', { tier: 'rpc', batch: batch.length }, { run })
+        for (const candidate of batch) queue = markInFlight(queue, candidate.id, now)
+        yield* saveQueue(queue)
+        const urls = batch.flatMap((candidate) =>
+          candidate.unit.kind === 'youtube' ? [candidate.unit.url] : [],
+        )
+        const batchResult = yield* Effect.result(
+          addYoutubeSources(job.target.notebookId, urls, session, job.target.authuser),
+        )
+        if (Result.isFailure(batchResult)) {
+          let status: QueueFailureDisposition['status'] = 'uncertain'
+          for (const candidate of batch) {
+            const settled = settleFailure(queue, candidate, batchResult.failure, now)
+            queue = settled.queue
+            status = settled.status
+            bump(settled.status)
+          }
+          yield* debugLog.log(
+            'queue',
+            `rpc delivery ${status}`,
+            { error: String(batchResult.failure), batch: batch.length },
+            { run, level: status === 'uncertain' ? 'warn' : 'error' },
+          )
+          yield* saveQueue(queue)
+          lastResult = { status, jobId: job.id }
+          continue
+        }
+        ledger = recordSynced(
+          ledger,
+          job.target,
+          batch.map(({ unit }) => ({ id: unit.id, contentHash: unit.contentHash, now })),
+        )
+        yield* saveLedger(ledger)
+        queue = { ...queue, jobs: queue.jobs.filter((candidate) => !batchIds.has(candidate.id)) }
+        yield* saveQueue(queue)
+        yield* debugLog.log('queue', 'sent', { tier: 'rpc', batch: batch.length }, { run })
+        lastResult = { status: 'sent', jobId: batch.at(-1)?.id ?? job.id }
+        counts.sent += batch.length
         continue
       }
 
